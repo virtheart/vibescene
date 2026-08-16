@@ -4,6 +4,7 @@ import '../home/home_controller.dart';
 import '../profile/profile_controller.dart';
 import '../search/search_controller.dart';
 import '../theater/theater_controller.dart';
+import 'playback_settings_controller.dart';
 import 'root_controller.dart';
 
 /// Root 模块绑定：注册 Root 及其常驻子页面（Home / Theater / Profile / Search）的控制器。
@@ -15,6 +16,7 @@ class RootBinding extends Bindings {
   @override
   void dependencies() {
     Get.lazyPut<RootController>(() => RootController());
+    Get.lazyPut<PlaybackSettingsController>(() => PlaybackSettingsController());
     Get.lazyPut<HomeController>(() => HomeController());
     Get.lazyPut<TheaterController>(() => TheaterController());
     Get.lazyPut<ProfileController>(() => ProfileController());

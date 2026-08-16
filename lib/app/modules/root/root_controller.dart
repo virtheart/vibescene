@@ -3,12 +3,20 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
 
-/// 根页面控制器：管理底部导航栏选中状态与 UI 自动隐藏。
+import '../search/search_controller.dart' as search;
+
+/// 根页面控制器：管理底部导航栏选中状态、
+/// UI hover 显隐、播放设置抽屉、搜索范围联动。
+///
+/// UI（顶部标题栏 / 底部导航栏）显隐规则：
+/// - 鼠标移入顶部 / 底部感应区悬停 1 秒 → 显示；
+/// - 鼠标移出（含导航栏 / 标题栏本体）超过 6 秒 → 隐藏；
+/// - 播放设置抽屉打开期间强制隐藏。
 class RootController extends GetxController {
   /// 当前选中的底部导航索引
   final RxInt currentIndex = 0.obs;
 
-  /// 顶部标题栏 / 底部导航栏是否显示（默认隐藏，点击内容区切换）
+  /// 顶部标题栏 / 底部导航栏是否显示
   final RxBool uiVisible = false.obs;
 
   /// 搜索是否激活（激活时 tabs 折叠、搜索框展开、内容切换为搜索页）
@@ -17,6 +25,9 @@ class RootController extends GetxController {
   /// 搜索框是否聚焦（可扩展：聚焦时显示"最近搜索"等）
   final RxBool searchFocused = false.obs;
 
+  /// 播放设置抽屉是否显示（长按视频 1 秒弹出）
+  final RxBool drawerVisible = false.obs;
+
   /// 底部导航栏内容感知亮度（浅色背景 → 浅色外观 → 黑色图标文字）。
   ///
   /// 视频页面（Home / Theater）为深色背景保持深色外观（白色图标文字）；
@@ -24,12 +35,16 @@ class RootController extends GetxController {
   final ValueNotifier<Brightness> navBrightness =
       ValueNotifier<Brightness>(Brightness.dark);
 
-  /// 无操作后自动隐藏 UI 的时长
-  static const Duration autoHideDuration = Duration(seconds: 6);
+  /// 鼠标移入感应区后显示 UI 的延时
+  static const Duration hoverShowDelay = Duration(milliseconds: 500);
 
-  Timer? _hideTimer;
+  /// 鼠标移出后隐藏 UI 的延时
+  static const Duration hoverHideDelay = Duration(seconds: 6);
 
-  /// 切换底部导航（点击导航栏 tab，属控件操作：保持显示并重置计时）
+  Timer? _hoverShowTimer;
+  Timer? _hoverHideTimer;
+
+  /// 切换底部导航（点击导航栏 tab，属控件操作：保持显示）
   void changeIndex(int index) {
     currentIndex.value = index;
     // 切换 tab 时退出搜索态
@@ -45,9 +60,22 @@ class RootController extends GetxController {
     _updateNavBrightness();
   }
 
-  /// 设置搜索框聚焦状态
+  /// 设置搜索框聚焦状态（聚焦时按当前页面设置搜索范围）
   void setSearchFocused(bool focused) {
     searchFocused.value = focused;
+    if (focused) {
+      // 搜索范围随发起页面：Home=短视频，Theater=短剧，Profile=综合
+      final scope = switch (currentIndex.value) {
+        0 => search.SearchScope.shortVideo,
+        1 => search.SearchScope.drama,
+        _ => search.SearchScope.all,
+      };
+      Get.find<search.SearchController>().setScope(scope);
+      // 搜索框在导航栏内：聚焦期间保持导航栏可见，暂停 hover 隐藏计时
+      _hoverShowTimer?.cancel();
+      _hoverHideTimer?.cancel();
+      uiVisible.value = true;
+    }
     _updateNavBrightness();
   }
 
@@ -60,36 +88,69 @@ class RootController extends GetxController {
     navBrightness.value = isLightPage ? Brightness.light : Brightness.dark;
   }
 
-  /// 点击页面内容（空白区域）：切换 UI 显示状态。
-  ///
-  /// - UI 隐藏 → 显示，并启动自动隐藏计时；
-  /// - UI 已显示 → 立即隐藏，无需等待 6 秒。
-  void handleContentTap() {
-    if (uiVisible.value) {
-      _hideTimer?.cancel();
-      uiVisible.value = false;
-    } else {
-      uiVisible.value = true;
-      _startHideTimer();
+  // ── hover 显隐 ────────────────────────────────────────────────
+
+  /// 鼠标移入 UI 感应区（顶部 / 底部条带）或控件本体：
+  /// 取消隐藏计时；UI 未显示时启动 1 秒显示计时。
+  void onHoverEnter() {
+    if (drawerVisible.value) return;
+    _hoverHideTimer?.cancel();
+    if (!uiVisible.value) {
+      _hoverShowTimer?.cancel();
+      _hoverShowTimer = Timer(hoverShowDelay, () {
+        if (!drawerVisible.value) uiVisible.value = true;
+      });
     }
   }
 
-  /// 点击控件（标题栏按钮 / 导航栏 tab）：保持显示并重置自动隐藏计时。
-  void handleControlTap() {
-    uiVisible.value = true;
-    _startHideTimer();
-  }
-
-  void _startHideTimer() {
-    _hideTimer?.cancel();
-    _hideTimer = Timer(autoHideDuration, () {
-      uiVisible.value = false;
+  /// 鼠标移出感应区 / 控件本体：取消显示计时，6 秒后隐藏。
+  /// （搜索聚焦期间不隐藏：搜索框在导航栏内必须保持可见）
+  void onHoverExit() {
+    if (searchFocused.value) return;
+    _hoverShowTimer?.cancel();
+    _hoverHideTimer?.cancel();
+    _hoverHideTimer = Timer(hoverHideDelay, () {
+      if (!searchFocused.value) uiVisible.value = false;
     });
   }
 
+  /// 立刻隐藏 UI（点击屏幕任意处，搜索聚焦期间除外）。
+  void hideUiImmediately() {
+    if (searchFocused.value) return;
+    _hoverShowTimer?.cancel();
+    _hoverHideTimer?.cancel();
+    uiVisible.value = false;
+  }
+
+  /// 点击控件（标题栏按钮 / 导航栏 tab）或点击感应区（移动端无鼠标）：
+  /// 显示 UI 并启动 6 秒自动隐藏计时。
+  /// 桌面端鼠标悬停在导航栏上会持续取消该计时，不会误隐藏。
+  void handleControlTap() {
+    _hoverShowTimer?.cancel();
+    uiVisible.value = true;
+    _hoverHideTimer?.cancel();
+    _hoverHideTimer = Timer(hoverHideDelay, () {
+      if (!searchFocused.value) uiVisible.value = false;
+    });
+  }
+
+  // ── 播放设置抽屉 ──────────────────────────────────────────────
+
+  /// 打开播放设置抽屉（隐藏顶部/底部 UI 避免遮挡，暂停 hover 计时）
+  void openDrawer() {
+    _hoverShowTimer?.cancel();
+    _hoverHideTimer?.cancel();
+    uiVisible.value = false;
+    drawerVisible.value = true;
+  }
+
+  /// 关闭播放设置抽屉
+  void closeDrawer() => drawerVisible.value = false;
+
   @override
   void onClose() {
-    _hideTimer?.cancel();
+    _hoverShowTimer?.cancel();
+    _hoverHideTimer?.cancel();
     navBrightness.dispose();
     super.onClose();
   }
