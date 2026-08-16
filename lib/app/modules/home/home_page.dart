@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
 import '../../core/app_assets.dart';
+import '../../core/app_constants.dart';
 import '../../core/mock_video_data.dart';
 import '../../widgets/app_video_player.dart';
 import '../../widgets/video_overlay_layer.dart';
+import '../root/playback_settings_controller.dart';
 import '../root/root_controller.dart';
 import 'home_controller.dart';
 
@@ -36,20 +38,25 @@ class HomePage extends GetView<HomeController> {
             ),
           ),
           // 底部覆盖层：左信息栏（占满剩余）+ 右操作栏（图标宽度）。
-          // bottom 36：整体位于 32px 底部感应条上方，点击感应区不误触内容
-          Positioned(
-            left: 16,
-            right: 12,
-            bottom: 36,
-            child: Obx(
-              () => VideoOverlayLayer(
+          // bottom 36：整体位于 32px 底部感应条上方，点击感应区不误触内容；
+          // "始终显示底部导航栏"开启时上移到导航栏上边缘上方留白处避让。
+          Obx(() {
+            final alwaysNav =
+                Get.find<PlaybackSettingsController>().alwaysShowNavBar.value;
+            return Positioned(
+              left: 16,
+              right: 12,
+              bottom: alwaysNav
+                  ? AppConstants.navBarTopInset + AppConstants.navBarContentGap
+                  : 36,
+              child: VideoOverlayLayer(
                 meta: MockVideoData.forAsset(
                   AppAssets.homeVideos[controller.videoIndex.value],
                 ),
                 playlistMetas: MockVideoData.metas(AppAssets.homeVideos),
               ),
-            ),
-          ),
+            );
+          }),
         ],
       ),
     );

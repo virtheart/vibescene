@@ -22,7 +22,8 @@ class GlassSheet extends StatelessWidget {
   Widget build(BuildContext context) {
     final size = MediaQuery.of(context).size;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+      // 左右与底部边距：与设置抽屉一致（缩小一半）
+      padding: const EdgeInsets.fromLTRB(10, 0, 10, 12),
       // 贴底对齐（modal bottom sheet 全屏约束下 Center 会把面板顶到中间）
       child: Align(
         alignment: Alignment.bottomCenter,

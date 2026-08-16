@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
+import '../../core/app_constants.dart';
 import '../../core/mock_video_data.dart';
 import '../../widgets/app_video_player.dart';
 import '../../widgets/video_overlay_layer.dart';
+import '../root/playback_settings_controller.dart';
 import '../root/root_controller.dart';
 import 'theater_controller.dart';
 
@@ -40,24 +42,29 @@ class TheaterPage extends GetView<TheaterController> {
             ),
           ),
           // 底部覆盖层：左信息栏（占满剩余）+ 右操作栏（图标宽度）。
-          // bottom 36：整体位于 32px 底部感应条上方，点击感应区不误触内容
-          Positioned(
-            left: 16,
-            right: 12,
-            bottom: 36,
-            child: Obx(
-              () => VideoOverlayLayer(
+          // bottom 36：整体位于 32px 底部感应条上方，点击感应区不误触内容；
+          // "始终显示底部导航栏"开启时上移到导航栏上边缘上方留白处避让。
+          Obx(() {
+            final alwaysNav =
+                Get.find<PlaybackSettingsController>().alwaysShowNavBar.value;
+            return Positioned(
+              left: 16,
+              right: 12,
+              bottom: alwaysNav
+                  ? AppConstants.navBarTopInset + AppConstants.navBarContentGap
+                  : 36,
+              child: VideoOverlayLayer(
                 meta: MockVideoData.forAsset(
                   controller.playlist[controller.videoIndex.value],
                 ),
                 playlistMetas: MockVideoData.metas(controller.playlist),
               ),
-            ),
-          ),
+            );
+          }),
           // 顶部 Tab 悬浮在视频上层（玻璃折射视频内容），宽度约一半并居中。
-          // top 28：位于 24px 顶部感应条下方，点击感应区不误触 Tab
+          // top 28 + 顶部安全区：桌面端 padding=0 保持 28；移动端避让状态栏/刘海
           Positioned(
-            top: 28,
+            top: 28 + MediaQuery.paddingOf(context).top,
             left: 0,
             right: 0,
             child: Center(

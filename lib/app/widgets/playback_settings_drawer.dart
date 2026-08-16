@@ -34,14 +34,14 @@ class PlaybackSettingsDrawer extends StatelessWidget {
         child: GestureDetector(
           onTap: () {}, // 拦截面板内点击，避免冒泡关闭
           child: Padding(
-            // 左右与底部边距：与底部导航栏悬浮边距一致
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
-            child: Center(
-              child: ConstrainedBox(
-                // 响应式：大窗口限宽 460，避免面板过宽
-                constraints: const BoxConstraints(maxWidth: 460),
-                child: _buildPanel(),
-              ),
+            // 左右与底部边距：与底部导航栏悬浮边距一致（缩小一半）
+            padding: const EdgeInsets.fromLTRB(10, 0, 10, 12),
+            child: ConstrainedBox(
+              // 响应式：大窗口限宽 460，避免面板过宽
+              // 注意：不能再用 Center 包裹（Center 会撑满可用空间，
+              // 使外层 Align.bottomCenter 失效，面板被顶到屏幕中间）
+              constraints: const BoxConstraints(maxWidth: 460),
+              child: _buildPanel(),
             ),
           ),
         ),
@@ -115,6 +115,32 @@ class PlaybackSettingsDrawer extends StatelessWidget {
                     () => GlassSwitch(
                       value: controller.cleanScreen.value,
                       onChanged: controller.setCleanScreen,
+                      activeColor: AppColors.primary,
+                      inactiveColor: Colors.white.withValues(alpha: 0.18),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              // 始终显示底部导航栏 + 液态玻璃开关
+              Row(
+                children: [
+                  const Icon(Icons.stay_current_landscape,
+                      color: Colors.white70, size: 20),
+                  const SizedBox(width: 10),
+                  const Text(
+                    '始终显示底部导航栏',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 15,
+                      decoration: TextDecoration.none,
+                    ),
+                  ),
+                  const Spacer(),
+                  Obx(
+                    () => GlassSwitch(
+                      value: controller.alwaysShowNavBar.value,
+                      onChanged: controller.setAlwaysShowNavBar,
                       activeColor: AppColors.primary,
                       inactiveColor: Colors.white.withValues(alpha: 0.18),
                     ),

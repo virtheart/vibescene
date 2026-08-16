@@ -28,6 +28,9 @@ class RootController extends GetxController {
   /// 播放设置抽屉是否显示（长按视频 1 秒弹出）
   final RxBool drawerVisible = false.obs;
 
+  /// 倍速快进中（长按左右两侧触发）：强制隐藏标题栏/导航栏/覆盖层全部 UI
+  final RxBool boostActive = false.obs;
+
   /// 底部导航栏内容感知亮度（浅色背景 → 浅色外观 → 黑色图标文字）。
   ///
   /// 视频页面（Home / Theater）为深色背景保持深色外观（白色图标文字）；
@@ -146,6 +149,17 @@ class RootController extends GetxController {
 
   /// 关闭播放设置抽屉
   void closeDrawer() => drawerVisible.value = false;
+
+  /// 设置倍速快进状态：开启时强制隐藏全部 UI（含导航栏），并暂停 hover 计时，
+  /// 避免加速期间 UI 弹回遮挡
+  void setBoostActive(bool active) {
+    boostActive.value = active;
+    if (active) {
+      _hoverShowTimer?.cancel();
+      _hoverHideTimer?.cancel();
+      uiVisible.value = false;
+    }
+  }
 
   @override
   void onClose() {

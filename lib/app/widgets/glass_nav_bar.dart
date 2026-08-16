@@ -26,6 +26,8 @@ class GlassNavBar extends StatelessWidget {
     this.brightnessOverride,
     this.onQueryChanged,
     this.onSearchSubmitted,
+    this.horizontalPadding = 20,
+    this.verticalPadding = 20,
   });
 
   final int currentIndex;
@@ -48,6 +50,12 @@ class GlassNavBar extends StatelessWidget {
 
   /// 搜索提交回调
   final ValueChanged<String>? onSearchSubmitted;
+
+  /// 导航栏悬浮左右边距（"始终显示"模式减半）
+  final double horizontalPadding;
+
+  /// 导航栏悬浮上下边距（"始终显示"模式底部距离减半）
+  final double verticalPadding;
 
   static const List<GlassTab> _tabs = [
     GlassTab(
@@ -85,6 +93,9 @@ class GlassNavBar extends StatelessWidget {
           tabs: _tabs,
           selectedIndex: currentIndex,
           onTabSelected: onSelect,
+          // 悬浮边距（左右 / 上下）：由外部控制，始终显示模式减半
+          horizontalPadding: horizontalPadding,
+          verticalPadding: verticalPadding,
           // 搜索激活：tabs 折叠成图标、搜索框展开（参照 Apple Music demo）
           isSearchActive: searchActive,
           searchConfig: GlassSearchBarConfig(

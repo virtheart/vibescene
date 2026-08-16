@@ -11,6 +11,7 @@ import '../profile/profile_page.dart';
 import '../search/search_controller.dart' as search;
 import '../search/search_page.dart';
 import '../theater/theater_page.dart';
+import 'playback_settings_controller.dart';
 import 'root_controller.dart';
 
 /// 根页面：承载顶部自定义标题栏、底部悬浮液态玻璃导航栏与三个主页面。
@@ -125,13 +126,15 @@ class RootPage extends GetView<RootController> {
               ),
             ),
           ),
-          // 顶部自定义标题栏（仅桌面端，默认隐藏，向上滑出）
+          // 顶部自定义标题栏（仅桌面端，默认隐藏，向上滑出）。
+          // 倍速快进期间强制隐藏
           if (AppConstants.isDesktop)
             Align(
               alignment: Alignment.topCenter,
               child: Obx(
                 () => _UiOverlay(
-                  visible: controller.uiVisible.value,
+                  visible: controller.uiVisible.value &&
+                      !controller.boostActive.value,
                   hiddenOffset: const Offset(0, -1),
                   child: _HoverKeep(
                     onEnter: controller.onHoverEnter,
@@ -145,28 +148,46 @@ class RootPage extends GetView<RootController> {
             ),
         ],
       ),
-      // 底部悬浮液态玻璃导航栏（默认隐藏，向下滑出；本体悬停保持显示）
+      // 底部悬浮液态玻璃导航栏（默认隐藏，向下滑出；本体悬停保持显示）。
+      // "始终显示底部导航栏"开启后常驻显示（设置抽屉打开期间除外），
+      // 并减半左右/底部悬浮边距（与覆盖层上移避让配合）。
       bottomBar: Obx(
-        () => _UiOverlay(
-          visible: controller.uiVisible.value,
-          hiddenOffset: const Offset(0, 1),
-          child: _HoverKeep(
-            onEnter: controller.onHoverEnter,
-            onExit: controller.onHoverExit,
-            child: GlassNavBar(
-              currentIndex: controller.currentIndex.value,
-              onSelect: controller.changeIndex,
-              searchActive: controller.searchActive.value,
-              onSearchToggle: controller.setSearchActive,
-              onSearchFocusChanged: controller.setSearchFocused,
-              // 内容感知亮度：浅色页面（个人中心/搜索页）→ 黑色图标文字
-              brightnessOverride: controller.navBrightness,
-              // 搜索输入转发给 SearchController
-              onQueryChanged: Get.find<search.SearchController>().setQuery,
-              onSearchSubmitted: Get.find<search.SearchController>().submit,
+        () {
+          final settings = Get.find<PlaybackSettingsController>();
+          final alwaysNav = settings.alwaysShowNavBar.value;
+          // 常驻显示：不受 hover 显隐影响；设置抽屉打开时让位避免遮挡；
+          // 倍速快进期间强制隐藏
+          final navVisible =
+              (controller.uiVisible.value ||
+                  (alwaysNav && !controller.drawerVisible.value)) &&
+              !controller.boostActive.value;
+          final margin =
+              alwaysNav ? AppConstants.navBarMargin / 2 : AppConstants.navBarMargin;
+          return _UiOverlay(
+            visible: navVisible,
+            hiddenOffset: const Offset(0, 1),
+            child: _HoverKeep(
+              onEnter: controller.onHoverEnter,
+              onExit: controller.onHoverExit,
+              child: GlassNavBar(
+                currentIndex: controller.currentIndex.value,
+                onSelect: controller.changeIndex,
+                searchActive: controller.searchActive.value,
+                onSearchToggle: controller.setSearchActive,
+                onSearchFocusChanged: controller.setSearchFocused,
+                // 内容感知亮度：浅色页面（个人中心/搜索页）→ 黑色图标文字
+                brightnessOverride: controller.navBrightness,
+                // 搜索输入转发给 SearchController
+                onQueryChanged: Get.find<search.SearchController>().setQuery,
+                onSearchSubmitted:
+                    Get.find<search.SearchController>().submit,
+                // 悬浮边距：始终显示模式左右/底部减半
+                horizontalPadding: margin,
+                verticalPadding: margin,
+              ),
             ),
-          ),
-        ),
+          );
+        },
       ),
     );
   }

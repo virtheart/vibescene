@@ -28,19 +28,20 @@ class VideoOverlayLayer extends StatelessWidget {
   Widget build(BuildContext context) {
     final root = Get.find<RootController>();
     return Obx(() {
-      // 抽屉打开时隐藏（关闭后由本 Obx 自动恢复重建显示）
-      if (root.drawerVisible.value) return const SizedBox.shrink();
+      // 抽屉打开 / 倍速快进时隐藏（关闭或结束后由本 Obx 自动恢复重建显示）
+      if (root.drawerVisible.value || root.boostActive.value) {
+        return const SizedBox.shrink();
+      }
       return Row(
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
           // 左：信息栏占满剩余宽度（Expanded 约束文案换行不超出屏幕）
           Expanded(child: VideoInfoOverlay(meta: meta, playlistMetas: playlistMetas)),
           const SizedBox(width: gap),
-          // 右：操作栏（仅图标列宽度），整体上移一个图标+文字高度，
-          // 与左下角信息栏底部错开层次
-          Padding(
-            padding: const EdgeInsets.only(bottom: 52),
-            child: VideoActionBar(key: ValueKey('action_${meta.author}_${meta.date}'), meta: meta),
+          // 右：操作栏（仅图标列宽度），与左下角信息栏底部对齐（同一层级）
+          VideoActionBar(
+            key: ValueKey('action_${meta.author}_${meta.date}'),
+            meta: meta,
           ),
         ],
       );
