@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:ui';
 
-import 'package:flutter/gestures.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
@@ -24,96 +24,73 @@ enum _BoostPhase {
   unarmed, // 下滑已达标，松开即解锁
 }
 
-/// 可复用的本地视频播放组件：
-/// - 按播放列表顺序播放 assets 视频（[playlist]），切换通过 [onIndexChanged] 通知
-/// - 自动连续播放 / 倍速 / 画面填充模式（[PlaybackSettingsController]）
-/// - 页面激活状态（[active]）：false 时暂停（离开页面 / 搜索覆盖），
-///   恢复 true 时继续播放；初始化竞态有补暂停守卫，切页必停
-/// - 手势交互（视频区域内）：
-///   - 单击：暂停 / 继续播放（按下后移动超过阈值则不算单击）
-///   - 长按 1 秒：弹出播放设置抽屉（[onLongPressSettings]，移动会取消）
-///   - 双指捏合：放大 / 缩小视频（只跟踪两指间距，不跟踪角度 → 禁止旋转）
-///   - 按住上下拖动：切换上/下一个视频（每次按下最多触发一次）
-///   - 鼠标滚轮上下：切换上/下一个视频（节流）
+/// 可复用的单视频播放组件（配合纵向 PageView 信息流使用）：
+/// - 播放单个 asset 视频（[assetPath]），播完通过 [onFinished] 通知
+///   信息流翻页（自动连播开启时）
+/// - 页面激活状态（[active]）：false 时暂停（非当前页 / 页面失焦），
+///   恢复 true 时继续播放；播完的视频回看时从头重播
+/// - 手势交互（视频区域内，与外层 PageView 翻页在手势竞技场中协同）：
+///   - 单击：暂停 / 继续播放（Tap 与翻页 Drag 竞技场自动裁决）
+///   - 长按 0.5 秒：左/右 30% → 2.0 倍速快进（上滑锁定 / 下滑解锁），
+///     中间 40% → 弹出播放设置抽屉（[onLongPressSettings]）。
+///     长按胜出后同一手指的拖动被竞技场拒绝 → 倍速锁定滑动不带动翻页
+///   - 双指捏合：放大 / 缩小视频（ScaleGestureRecognizer 参与竞技场，
+///     忽略 rotation → 禁止旋转；双指获胜后翻页拖动被拒，
+///     且外层 VideoFeed 会冻结翻页 → 缩放期间页面不滚动）
+/// - 纵向滑动翻页 / 鼠标滚轮由外层 PageView 原生处理
 /// - 深空黑背景（沉浸式观影）
 /// - 加载失败时显示占位（如资源缺失 / 无原生播放器环境）
 class AppVideoPlayer extends StatefulWidget {
   const AppVideoPlayer({
     super.key,
-    required this.playlist,
+    required this.assetPath,
     this.active = true,
     this.muted = true,
     this.onLongPressSettings,
-    this.onIndexChanged,
-    this.onScaleChanged,
+    this.onFinished,
   });
 
-  /// assets 中的视频路径列表，按顺序播放
-  final List<String> playlist;
+  /// assets 中的视频路径
+  final String assetPath;
 
-  /// 页面是否激活（激活才播放，失焦暂停）
+  /// 是否激活（激活才播放，失焦暂停；非当前页保持首帧暂停）
   final bool active;
 
   /// 是否静音播放
   final bool muted;
 
-  /// 长按 1 秒回调（弹出播放设置抽屉）
+  /// 长按 0.5 秒回调（弹出播放设置抽屉）
   final VoidCallback? onLongPressSettings;
 
-  /// 当前播放索引变化回调（切换视频 / 拖动 / 滚轮切集时触发）
-  final ValueChanged<int>? onIndexChanged;
-
-  /// 缩放比例变化回调（双指缩放 / 切集还原时触发，
-  /// 页面据此显示 / 隐藏"还原比例"按钮）
-  final ValueChanged<double>? onScaleChanged;
+  /// 播放完成回调（自动连播开启时触发一次；重新激活时重置）
+  final VoidCallback? onFinished;
 
   @override
-  State<AppVideoPlayer> createState() => AppVideoPlayerState();
+  State<AppVideoPlayer> createState() => _AppVideoPlayerState();
 }
 
-/// 播放器 State（公开：页面通过 GlobalKey 调用 [resetScale] 还原比例）
-class AppVideoPlayerState extends State<AppVideoPlayer> {
+class _AppVideoPlayerState extends State<AppVideoPlayer> {
   VideoPlayerController? _controller;
-  int _index = 0;
   bool _failed = false;
 
-  /// 防止"播放完成"监听重复触发切集
-  bool _advancing = false;
+  /// 已触发播放完成回调（避免重复翻页；重新激活时重置）
+  bool _endFired = false;
 
   /// 初始化序号：每次 [_init] 递增，异步等待结束后校验，
-  /// 防止旧初始化结果覆盖新一轮（快速切集 / 切页时序错乱）
+  /// 防止旧初始化结果覆盖新一轮（快速切页时序错乱）
   int _initSeq = 0;
 
-  // ── 手势状态 ──
-  Offset? _downPosition;
-  Timer? _longPressTimer;
-  bool _longPressFired = false;
-  bool _switched = false;
-  DateTime _lastScrollSwitch = DateTime.fromMillisecondsSinceEpoch(0);
+  // ── 双指缩放状态（ScaleGestureRecognizer，参与手势竞技场） ──
+  /// 当前按下的指针 id（仅计数：双指期间长按防御）
+  final Set<int> _pointers = {};
 
-  // ── 双指缩放状态 ──
-  /// 当前按下的指针（key = pointer id），用于多指缩放
-  final Map<int, Offset> _pointers = {};
-
-  /// 是否处于双指缩放中
-  bool _pinching = false;
-
-  /// 进入缩放时两指间距（作为缩放基准）
-  double _pinchStartDistance = 0;
-
-  /// 进入缩放时的初始比例
+  /// 进入缩放时的初始比例（onScaleStart 记录，用相对 scale 换算）
   double _scaleAtPinchStart = 1.0;
 
   /// 当前缩放比例（1.0 = 原始比例）
   double _scale = 1.0;
 
-  /// 当前缩放比例（1.0 = 原始比例）
-  double get scale => _scale;
-
   // ── 长按倍速快进状态 ──
-  /// 按下点的水平分区（长按分流：左右加速 / 中间设置）
-  _HoldZone? _downZone;
-
   /// 倍速快进手势状态
   _BoostPhase _boostPhase = _BoostPhase.none;
 
@@ -128,21 +105,9 @@ class AppVideoPlayerState extends State<AppVideoPlayer> {
   bool _feedbackVisible = false;
   Timer? _feedbackTimer;
 
-  /// 长按判定时长（0.5 秒：左右加速 / 中间设置）
-  static const Duration _longPressDuration = Duration(milliseconds: 500);
-
-  /// 移动超过该距离则取消单击与长按判定
-  static const double _moveCancelDistance = 12;
-
-  /// 垂直拖动切换视频的阈值
-  static const double _dragSwitchDistance = 60;
-
   /// 双指缩放范围（缩小下限 / 放大上限）
   static const double minScale = 0.5;
   static const double maxScale = 4.0;
-
-  /// 滚轮切换节流间隔
-  static const Duration _scrollThrottle = Duration(milliseconds: 250);
 
   PlaybackSettingsController get _settings =>
       Get.find<PlaybackSettingsController>();
@@ -156,15 +121,14 @@ class AppVideoPlayerState extends State<AppVideoPlayer> {
   @override
   void didUpdateWidget(covariant AppVideoPlayer oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // 播放列表变化（如 Theater 切换 真人剧/漫剧）：从第一个重新播
-    if (widget.playlist != oldWidget.playlist) {
-      _index = 0;
-      _advancing = false;
+    // 视频源变化：重新初始化
+    if (widget.assetPath != oldWidget.assetPath) {
       _failed = false;
+      _endFired = false;
       _init();
       return;
     }
-    // 页面激活状态变化：失焦暂停 / 回来继续
+    // 激活状态变化：失焦暂停 / 回来继续（播完的从头重播）
     if (widget.active != oldWidget.active) {
       widget.active ? _resume() : _pause();
     }
@@ -172,17 +136,15 @@ class AppVideoPlayerState extends State<AppVideoPlayer> {
 
   @override
   void dispose() {
-    _longPressTimer?.cancel();
     _feedbackTimer?.cancel();
     _controller?.dispose();
     super.dispose();
   }
 
   Future<void> _init() async {
-    // 切换视频 / 播放列表时还原缩放比例（新视频从原始比例开始）
+    // 切换视频时还原缩放比例（新视频从原始比例开始）
     if (_scale != 1.0) {
       _scale = 1.0;
-      widget.onScaleChanged?.call(1.0);
     }
     // 序号守卫：标记本次初始化，等待结束后校验是否已被新一轮取代
     final seq = ++_initSeq;
@@ -191,27 +153,24 @@ class AppVideoPlayerState extends State<AppVideoPlayer> {
     if (mounted) setState(() {});
     await old?.dispose();
 
-    final path = widget.playlist[_index];
-    final controller = VideoPlayerController.asset(path);
+    final controller = VideoPlayerController.asset(widget.assetPath);
     try {
       // 初始化超时兜底：资源缺失 / 无原生播放器（如测试环境）时降级为占位
       await controller.initialize().timeout(const Duration(seconds: 3));
-      // 竞态守卫：等待期间已切集 / 组件已卸载 → 丢弃本次结果
+      // 竞态守卫：等待期间已切页 / 组件已卸载 → 丢弃本次结果
       if (seq != _initSeq || !mounted) {
         await controller.dispose();
         return;
       }
-      // 自动连播关闭时单个循环；开启时靠完成监听切集
+      // 自动连播关闭时单个循环；开启时靠完成回调翻页
       await controller.setLooping(!_settings.autoAdvance.value);
       await controller.setVolume(widget.muted ? 0 : 1);
       await controller.setPlaybackSpeed(_settings.speed.value);
       controller.addListener(_onVideoUpdate);
-      // 新视频就绪，恢复可切集状态
-      _advancing = false;
       if (widget.active) {
         await controller.play();
       }
-      // 竞态守卫：播放等待期间已切集 → 丢弃本次结果
+      // 竞态守卫：播放等待期间已切页 → 丢弃本次结果
       if (seq != _initSeq) {
         await controller.dispose();
         return;
@@ -223,7 +182,6 @@ class AppVideoPlayerState extends State<AppVideoPlayer> {
         if (!widget.active) {
           await controller.pause();
         }
-        widget.onIndexChanged?.call(_index);
       } else {
         await controller.dispose();
       }
@@ -234,35 +192,19 @@ class AppVideoPlayerState extends State<AppVideoPlayer> {
     }
   }
 
-  /// 视频状态监听：播完自动切下一个（仅自动连播开启时）
+  /// 视频状态监听：播完通知信息流翻页（仅自动连播开启时，触发一次）
   void _onVideoUpdate() {
     final controller = _controller;
     if (controller == null || !controller.value.isInitialized) return;
-    if (!_settings.autoAdvance.value || _advancing) return;
+    if (!_settings.autoAdvance.value || _endFired) return;
 
     final duration = controller.value.duration;
     final position = controller.value.position;
     if (duration.inMilliseconds > 0 &&
         position.inMilliseconds >= duration.inMilliseconds - 40) {
-      _advancing = true;
-      _advance();
+      _endFired = true;
+      widget.onFinished?.call();
     }
-  }
-
-  void _advance() {
-    _index = (_index + 1) % widget.playlist.length;
-    _init();
-  }
-
-  void _next() {
-    _advancing = true;
-    _advance();
-  }
-
-  void _previous() {
-    _advancing = true;
-    _index = (_index - 1 + widget.playlist.length) % widget.playlist.length;
-    _init();
   }
 
   void _pause() {
@@ -276,6 +218,14 @@ class AppVideoPlayerState extends State<AppVideoPlayer> {
   void _resume() {
     final controller = _controller;
     if (controller != null && controller.value.isInitialized) {
+      final value = controller.value;
+      // 播完的视频重新回到本页：从头重播（对齐翻页重播体验）
+      if (value.duration.inMilliseconds > 0 &&
+          value.position.inMilliseconds >=
+              value.duration.inMilliseconds - 40) {
+        _endFired = false;
+        controller.seekTo(Duration.zero);
+      }
       controller.play();
     }
   }
@@ -403,138 +353,79 @@ class AppVideoPlayerState extends State<AppVideoPlayer> {
     if (mounted) setState(() {});
   }
 
-  // ── 手势处理 ─────────────────────────────────────────────────
+  // ── 双指缩放（ScaleGestureRecognizer，参与手势竞技场） ────────
 
-  /// 当前两指间距（不足两指返回 0）
-  double _twoPointerDistance() {
-    final positions = _pointers.values.toList();
-    if (positions.length < 2) return 0;
-    return (positions[0] - positions[1]).distance;
+  /// 双指手势在竞技场获胜开始：记录缩放基准，并处理与倍速快进的冲突。
+  /// 双指获胜后 PageView 的翻页拖动被拒绝 → 缩放不会带动翻页
+  void _onScaleStart(ScaleStartDetails details) {
+    // 倍速加速手势与双指缩放冲突：未锁定则取消加速，解锁中途回到锁定
+    switch (_boostPhase) {
+      case _BoostPhase.holding:
+      case _BoostPhase.armed:
+        _cancelBoost();
+        break;
+      case _BoostPhase.unholding:
+      case _BoostPhase.unarmed:
+        _boostPhase = _BoostPhase.locked;
+        break;
+      default:
+        break;
+    }
+    _scaleAtPinchStart = _scale;
   }
 
-  /// 手指抬起 / 取消后，若离开双指状态则结束缩放，
-  /// 并禁止剩余指针触发单击 / 拖动切集
-  void _endPinchIfNeeded() {
-    if (_pinching && _pointers.length < 2) {
-      _pinching = false;
-      _pinchStartDistance = 0;
-      _switched = true;
+  /// 双指捏合更新：相对起始的比例更新缩放（忽略 rotation → 禁止旋转）
+  void _onScaleUpdate(ScaleUpdateDetails details) {
+    final next = (_scaleAtPinchStart * details.scale).clamp(minScale, maxScale);
+    if (next != _scale) {
+      setState(() => _scale = next);
     }
   }
+
+  // ── 指针计数（原始监听，供双指期间长按防御） ──────────────────
 
   void _onPointerDown(PointerDownEvent event) {
-    _pointers[event.pointer] = event.position;
-    // 第二根及以上手指按下 → 进入双指缩放：
-    // 取消长按 / 拖动切集，仅跟踪两指间距（不跟踪角度 → 禁止旋转）
-    if (_pointers.length >= 2) {
-      // 倍速加速手势与双指缩放冲突：未锁定则取消加速，解锁中途回到锁定
-      switch (_boostPhase) {
-        case _BoostPhase.holding:
-        case _BoostPhase.armed:
-          _cancelBoost();
-          break;
-        case _BoostPhase.unholding:
-        case _BoostPhase.unarmed:
-          _boostPhase = _BoostPhase.locked;
-          setState(() {});
-          break;
-        default:
-          break;
-      }
-      if (!_pinching) {
-        _pinching = true;
-        _pinchStartDistance = _twoPointerDistance();
-        _scaleAtPinchStart = _scale;
-      }
-      _longPressTimer?.cancel();
-      _longPressFired = false;
-      _switched = true;
-      return;
-    }
-    _downPosition = event.position;
-    _downZone = _zoneOf(event.position);
-    _longPressFired = false;
-    _switched = false;
-    _longPressTimer?.cancel();
-    _longPressTimer = Timer(_longPressDuration, () {
-      _longPressFired = true;
-      // 左右 30% → 2.0 倍速快进；中间 40% → 播放设置抽屉
-      final zone = _downZone ?? _HoldZone.middle;
-      if (zone == _HoldZone.middle) {
-        widget.onLongPressSettings?.call();
-      } else {
-        _startBoost();
-      }
-    });
-  }
-
-  void _onPointerMove(PointerMoveEvent event) {
-    // 更新指针位置（缩放计算用）
-    _pointers[event.pointer] = event.position;
-
-    // 双指缩放：用两指间距相对初始间距的比例更新缩放
-    if (_pinching && _pointers.length >= 2 && _pinchStartDistance > 0) {
-      final dist = _twoPointerDistance();
-      final next = (_scaleAtPinchStart * (dist / _pinchStartDistance))
-          .clamp(minScale, maxScale);
-      if (next != _scale) {
-        setState(() => _scale = next);
-        widget.onScaleChanged?.call(_scale);
-      }
-      return;
-    }
-
-    final down = _downPosition;
-    if (down == null) return;
-    final delta = event.position - down;
-
-    // 移动超过阈值：取消长按与单击判定
-    if (delta.distance > _moveCancelDistance) {
-      _longPressTimer?.cancel();
-    }
-
-    // 倍速快进手势：上滑锁定 / 下滑解锁（此阶段禁用拖动切集）
-    if (_longPressFired && _boostPhase != _BoostPhase.none) {
-      _updateBoost(delta);
-      return;
-    }
-
-    // 垂直拖动切集：向上拖 → 下一个，向下拖 → 上一个（每次按下一次）
-    if (!_switched && delta.dy.abs() > _dragSwitchDistance) {
-      _switched = true;
-      delta.dy < 0 ? _next() : _previous();
-    }
+    _pointers.add(event.pointer);
   }
 
   void _onPointerUp(PointerUpEvent event) {
     _pointers.remove(event.pointer);
-    _endPinchIfNeeded();
-    _longPressTimer?.cancel();
-    final down = _downPosition;
-    _downPosition = null;
-    if (down == null) return;
-
-    // 长按加速：松开时按当前状态 锁定 / 取消 / 解锁
-    if (_longPressFired && _boostPhase != _BoostPhase.none) {
-      _finishBoost();
-      return;
-    }
-
-    // 长按已触发 / 已切集 / 移动超阈值：不算单击
-    if (_longPressFired || _switched) return;
-    if ((event.position - down).distance > _moveCancelDistance) return;
-
-    _togglePlayPause();
   }
 
   void _onPointerCancel(PointerCancelEvent event) {
     _pointers.remove(event.pointer);
-    _endPinchIfNeeded();
-    _longPressTimer?.cancel();
-    _downPosition = null;
-    _longPressFired = false;
-    _switched = false;
-    // 手势被系统打断：加速未锁定则取消；解锁中途回到锁定
+  }
+
+  // ── 长按 / 单击（GestureDetector，参与手势竞技场） ────────────
+
+  /// 长按开始：左右 30% → 2.0 倍速快进；中间 40% → 播放设置抽屉。
+  /// 长按胜出竞技场后，同一手指的拖动被拒绝 → 上滑锁定倍速不带动翻页
+  void _onLongPressStart(LongPressStartDetails details) {
+    // 双指缩放中：第二指的长按不重复触发
+    if (_pointers.length >= 2) return;
+    final zone = _zoneOf(details.globalPosition);
+    if (zone == _HoldZone.middle) {
+      widget.onLongPressSettings?.call();
+    } else {
+      _startBoost();
+    }
+  }
+
+  /// 长按拖动：上滑锁定 / 下滑解锁倍速
+  void _onLongPressMoveUpdate(LongPressMoveUpdateDetails details) {
+    if (_boostPhase == _BoostPhase.none) return;
+    _updateBoost(details.offsetFromOrigin);
+  }
+
+  /// 长按松开：按当前状态 锁定 / 取消 / 解锁
+  void _onLongPressEnd(LongPressEndDetails details) {
+    if (_boostPhase != _BoostPhase.none) {
+      _finishBoost();
+    }
+  }
+
+  /// 长按手势被系统打断：加速未锁定则取消；解锁中途回到锁定
+  void _onLongPressCancel() {
     if (_boostPhase == _BoostPhase.holding || _boostPhase == _BoostPhase.armed) {
       _cancelBoost();
     } else if (_boostPhase == _BoostPhase.unholding ||
@@ -543,22 +434,10 @@ class AppVideoPlayerState extends State<AppVideoPlayer> {
     }
   }
 
-  /// 还原视频原始缩放比例（供页面"还原比例"按钮调用）
+  /// 还原视频原始缩放比例（供"还原比例"按钮调用）
   void resetScale() {
     if (_scale == 1.0) return;
     setState(() => _scale = 1.0);
-    widget.onScaleChanged?.call(1.0);
-  }
-
-  void _onPointerSignal(PointerSignalEvent event) {
-    // 鼠标滚轮：向下滚 → 下一个，向上滚 → 上一个（节流）
-    if (event is PointerScrollEvent) {
-      if (event.scrollDelta.dy == 0) return;
-      final now = DateTime.now();
-      if (now.difference(_lastScrollSwitch) < _scrollThrottle) return;
-      _lastScrollSwitch = now;
-      event.scrollDelta.dy > 0 ? _next() : _previous();
-    }
   }
 
   /// 倍速 / 连播设置变化时刷新播放器（由外层 Obx 驱动重建触发）
@@ -585,15 +464,25 @@ class AppVideoPlayerState extends State<AppVideoPlayer> {
         return Stack(
           fit: StackFit.expand,
           children: [
-            // 视频 + 手势监听层
+            // 指针计数层（原始监听：双指期间长按防御）→
+            // 单击 / 长按 / 双指缩放检测层（参与竞技场：
+            // 单指垂直拖 → 外层 PageView 翻页；双指 → 缩放获胜，翻页被拒）
             Listener(
               behavior: HitTestBehavior.opaque,
               onPointerDown: _onPointerDown,
-              onPointerMove: _onPointerMove,
               onPointerUp: _onPointerUp,
               onPointerCancel: _onPointerCancel,
-              onPointerSignal: _onPointerSignal,
-              child: _buildPlayer(fitMode),
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: _togglePlayPause,
+                onLongPressStart: _onLongPressStart,
+                onLongPressMoveUpdate: _onLongPressMoveUpdate,
+                onLongPressEnd: _onLongPressEnd,
+                onLongPressCancel: _onLongPressCancel,
+                onScaleStart: _onScaleStart,
+                onScaleUpdate: _onScaleUpdate,
+                child: _buildPlayer(fitMode),
+              ),
             ),
             // 缩放后：正下方显示"还原比例"按钮（文字 + 高斯模糊背景）。
             // 放在手势监听层之外，避免点击按钮时误触播放/暂停。
@@ -651,9 +540,7 @@ class AppVideoPlayerState extends State<AppVideoPlayer> {
           Transform.scale(
             scale: _scale,
             child: FittedBox(
-              fit: fitMode == PlaybackFit.fill
-                  ? BoxFit.cover
-                  : BoxFit.contain,
+              fit: _effectiveFit(fitMode, controller),
               clipBehavior: Clip.hardEdge,
               child: SizedBox(
                 width: controller.value.size.width,
@@ -679,6 +566,25 @@ class AppVideoPlayerState extends State<AppVideoPlayer> {
         ],
       ),
     );
+  }
+
+  /// 实际生效的填充模式：移动端横屏时，非 16:9 的视频不参与
+  /// "充满屏幕"（退化完整显示），避免竖屏视频在横屏状态下被
+  /// 放大裁剪导致画面看不全
+  BoxFit _effectiveFit(
+    PlaybackFit fitMode,
+    VideoPlayerController controller,
+  ) {
+    if (fitMode != PlaybackFit.fill) return BoxFit.contain;
+    final orientation = mounted ? MediaQuery.maybeOrientationOf(context) : null;
+    final mobile = defaultTargetPlatform == TargetPlatform.android ||
+        defaultTargetPlatform == TargetPlatform.iOS;
+    if (mobile && orientation == Orientation.landscape) {
+      // 宽高比接近 16:9（±0.1 容差）才横屏充满，其余完整显示
+      final ratio = controller.value.aspectRatio;
+      if ((ratio - 16 / 9).abs() > 0.1) return BoxFit.contain;
+    }
+    return BoxFit.cover;
   }
 }
 
