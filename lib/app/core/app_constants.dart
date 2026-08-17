@@ -1,3 +1,5 @@
+import 'dart:ui' show Size;
+
 import 'package:flutter/foundation.dart';
 
 /// 全局布局常量
@@ -13,15 +15,37 @@ abstract final class AppConstants {
 
   /// "始终显示"模式下导航栏胶囊上边缘距屏幕底部的高度：
   /// 底部边距(减半) + 胶囊高度（不含胶囊上方空白边距）
-  static const double navBarTopInset =
-      navBarMargin / 2 + navBarPillHeight;
+  static const double navBarTopInset = navBarMargin / 2 + navBarPillHeight;
 
   /// "始终显示"模式下，底部覆盖层与导航栏上边缘之间的留白
   static const double navBarContentGap = 12;
 
   /// 是否桌面端（window_manager 仅支持 macOS/Windows/Linux）
-  static final bool isDesktop = !kIsWeb &&
+  static final bool isDesktop =
+      !kIsWeb &&
       (defaultTargetPlatform == TargetPlatform.macOS ||
           defaultTargetPlatform == TargetPlatform.windows ||
           defaultTargetPlatform == TargetPlatform.linux);
+
+  // ── 桌面端窗口尺寸（iPhone 14 竖屏比例 390:844）─────────────
+  // 统一维护，避免 main.dart（初始化）与 app_video_player.dart
+  // （全屏宽高互调）两处硬编码不一致。
+
+  /// 竖屏窗口宽高比（宽 / 高）
+  static const double windowAspectRatio = 390 / 844;
+
+  /// 横屏窗口宽高比（宽 / 高，即竖屏宽高互换）
+  static const double windowAspectRatioLandscape = 844 / 390;
+
+  /// 竖屏默认 / 最小窗口尺寸（不能再比这更小）
+  static const Size windowMinSize = Size(390, 844);
+
+  /// 竖屏最大窗口尺寸
+  static const Size windowMaxSize = Size(800, 1731);
+
+  /// 横屏最小窗口尺寸（宽高互换）
+  static const Size windowMinSizeLandscape = Size(844, 390);
+
+  /// 横屏最大窗口尺寸（宽高互换）
+  static const Size windowMaxSizeLandscape = Size(1731, 800);
 }

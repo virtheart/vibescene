@@ -35,8 +35,9 @@ void main() {
     expect(root.uiVisible.value, false);
 
     // 2. 鼠标移入底部感应区：未满 0.5 秒不显示
-    final hoverGesture =
-        await tester.createGesture(kind: PointerDeviceKind.mouse);
+    final hoverGesture = await tester.createGesture(
+      kind: PointerDeviceKind.mouse,
+    );
     await hoverGesture.addPointer(location: const Offset(200, 580));
     addTearDown(hoverGesture.removePointer);
     await tester.pump(const Duration(milliseconds: 300));
@@ -63,8 +64,9 @@ void main() {
     final RootController root = Get.find<RootController>();
 
     // hover 底部感应区 1 秒显示 UI
-    final hoverGesture =
-        await tester.createGesture(kind: PointerDeviceKind.mouse);
+    final hoverGesture = await tester.createGesture(
+      kind: PointerDeviceKind.mouse,
+    );
     await hoverGesture.addPointer(location: const Offset(200, 580));
     addTearDown(hoverGesture.removePointer);
     await tester.pump(const Duration(seconds: 1));
@@ -73,7 +75,7 @@ void main() {
 
     // 点击导航栏 tab：切换页面且保持显示
     // （导航栏本体在感应区上方，鼠标停留在导航栏上不会触发 onExit）
-    await tester.tap(find.text('Profile'));
+    await tester.tap(find.text('我的'));
     await tester.pumpAndSettle();
     expect(root.currentIndex.value, 2);
     expect(root.uiVisible.value, true);

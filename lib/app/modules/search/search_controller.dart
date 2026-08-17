@@ -11,7 +11,7 @@ enum SearchScope {
   drama('短剧'),
 
   /// Profile 发起：综合搜索（全部内容）
-  all('综合');
+  all('全部');
 
   const SearchScope(this.label);
   final String label;
@@ -58,8 +58,12 @@ class SearchController extends GetxController {
       ),
   ];
 
-  /// 根页面设置搜索范围（聚焦时调用）
-  void setScope(SearchScope value) => scope.value = value;
+  /// 设置搜索范围（聚焦时由根页面设置 / 用户在搜索页切换时调用），
+  /// 切换后按新范围重新过滤当前关键词，结果即时更新。
+  void setScope(SearchScope value) {
+    scope.value = value;
+    _filter();
+  }
 
   /// 更新搜索关键词（由导航栏搜索框输入触发）
   void setQuery(String value) {
@@ -81,12 +85,13 @@ class SearchController extends GetxController {
     }
     results.value = _catalog
         .where((item) => item.title.toLowerCase().contains(keyword))
-        .where((item) => switch (scope.value) {
-              SearchScope.shortVideo => item.type == '短视频',
-              SearchScope.drama =>
-                item.type == '真人剧' || item.type == '漫剧',
-              SearchScope.all => true,
-            })
+        .where(
+          (item) => switch (scope.value) {
+            SearchScope.shortVideo => item.type == '短视频',
+            SearchScope.drama => item.type == '真人剧' || item.type == '漫剧',
+            SearchScope.all => true,
+          },
+        )
         .toList();
   }
 }

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 import 'search_controller.dart' as search;
 
@@ -19,25 +20,9 @@ class SearchPage extends GetView<search.SearchController> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // 当前搜索范围提示
-              Obx(
-                () => Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.05),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Text(
-                    '搜索范围：${controller.scope.value.label}',
-                    style: const TextStyle(
-                      fontSize: 13,
-                      color: Colors.black54,
-                      decoration: TextDecoration.none,
-                    ),
-                  ),
-                ),
-              ),
+              // 搜索范围下拉菜单（与首页左上角菜单同款玻璃交互）：
+              // 点击展开，可切换 全部 / 短视频 / 短剧
+              const _SearchScopeMenu(),
               const SizedBox(height: 16),
               Expanded(
                 child: Obx(() {
@@ -128,4 +113,88 @@ class SearchPage extends GetView<search.SearchController> {
       ),
     );
   }
+}
+
+/// 搜索范围下拉菜单：与首页左上角菜单同款玻璃交互（GlassMenu）。
+/// 浅色背景玻璃参数，点击展开切换 全部 / 短视频 / 短剧。
+const LiquidGlassSettings _searchGlass = LiquidGlassSettings(
+  glassColor: Color.fromRGBO(255, 255, 255, 0.75),
+  thickness: 20,
+  blur: 2.5,
+  chromaticAberration: 0.01,
+  lightAngle: GlassDefaults.lightAngle,
+  lightIntensity: 0.4,
+  ambientStrength: 0,
+  refractiveIndex: 1.2,
+  saturation: 1.1,
+  specularSharpness: GlassSpecularSharpness.medium,
+);
+
+class _SearchScopeMenu extends StatelessWidget {
+  const _SearchScopeMenu();
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = Get.find<search.SearchController>();
+    return Obx(() {
+      final scope = controller.scope.value;
+      return GlassMenu(
+        menuWidth: 168,
+        menuBorderRadius: 24,
+        quality: GlassQuality.premium,
+        settings: _searchGlass,
+        triggerBuilder: (context, toggleMenu) => GestureDetector(
+          onTap: toggleMenu,
+          behavior: HitTestBehavior.opaque,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.05),
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  scope.label,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.black87,
+                    decoration: TextDecoration.none,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                const Icon(
+                  Icons.keyboard_arrow_down_rounded,
+                  size: 20,
+                  color: Colors.black54,
+                ),
+              ],
+            ),
+          ),
+        ),
+        items: [
+          for (final s in search.SearchScope.values)
+            GlassMenuItem(
+              title: s.label,
+              icon: Icon(_scopeIcon(s), size: 18, color: Colors.black87),
+              iconColor: Colors.black87,
+              titleStyle: const TextStyle(
+                color: Colors.black87,
+                fontSize: 15,
+                decoration: TextDecoration.none,
+              ),
+              onTap: () => controller.setScope(s),
+            ),
+        ],
+      );
+    });
+  }
+
+  static IconData _scopeIcon(search.SearchScope scope) => switch (scope) {
+    search.SearchScope.all => Icons.apps_rounded,
+    search.SearchScope.shortVideo => Icons.play_circle_outline,
+    search.SearchScope.drama => Icons.movie_outlined,
+  };
 }

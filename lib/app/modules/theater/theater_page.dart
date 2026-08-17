@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
+import '../../core/app_constants.dart';
+import '../../core/theme/app_colors.dart';
+import '../../widgets/app_video_player.dart';
 import '../../widgets/video_feed.dart';
 import '../root/root_controller.dart';
 import 'theater_controller.dart';
@@ -20,6 +23,13 @@ class TheaterPage extends GetView<TheaterController> {
 
   @override
   Widget build(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
+    final isLandscape = size.width >= size.height;
+    // 顶部 chrome（居中 Tab / 右侧退出横屏）统一垂直对齐到同一中心线：
+    // 桌面端距安全区 48（与首页一致）；移动端收紧到 24，避免状态栏较高时
+    // Tab 与顶部安全区之间留出过多空白。
+    final topSafe = MediaQuery.of(context).padding.top;
+    final chromeCenter = topSafe + (AppConstants.isDesktop ? 48.0 : 24.0);
     return Scaffold(
       backgroundColor: const Color(0xFF0B0E1A),
       body: Stack(
@@ -39,9 +49,8 @@ class TheaterPage extends GetView<TheaterController> {
             ),
           ),
           // 顶部 Tab 悬浮在视频上层（玻璃折射视频内容），宽度约一半并居中。
-          // top 28 + 顶部安全区：桌面端 padding=0 保持 28；移动端避让状态栏/刘海
           Positioned(
-            top: 28 + MediaQuery.paddingOf(context).top,
+            top: chromeCenter - 20,
             left: 0,
             right: 0,
             child: Center(
@@ -60,16 +69,17 @@ class TheaterPage extends GetView<TheaterController> {
                     barHeight: 40,
                     labelFontSize: 13,
                     iconLabelSpacing: 0,
-                    // 深色视频背景：白色文字
-                    selectedLabelColor: Colors.white,
-                    unselectedLabelColor:
-                        Colors.white.withValues(alpha: 0.85),
+                    // 与首页顶部 Tab、底部导航栏保持同一设计语言：
+                    // 选中标签用品牌主色、未选中半透明白；选中指示条用中性灰
+                    // 玻璃胶囊（与底部导航栏 showIndicator 同款）。
+                    selectedLabelColor: AppColors.primary,
+                    unselectedLabelColor: Colors.white.withValues(alpha: 0.85),
                     textStyle: const TextStyle(
                       decoration: TextDecoration.none,
                       fontSize: 13,
                       color: Colors.white,
                     ),
-                    indicatorColor: Colors.white.withValues(alpha: 0.18),
+                    indicatorColor: Colors.black.withValues(alpha: 0.15),
                     // 液态玻璃质感：与底部导航栏同款参数
                     settings: const LiquidGlassSettings(
                       glassColor: Color.fromRGBO(255, 255, 255, 0.08),
@@ -88,6 +98,17 @@ class TheaterPage extends GetView<TheaterController> {
               ),
             ),
           ),
+          // 横屏时右上角"退出横屏"按钮：与顶部 Tab 同处一行（垂直居中对齐
+          // chromeCenter），常驻显示，随时可退回竖屏。修复：此前该按钮仅在
+          // 首页保留、短剧页被遗漏，这里补回。
+          if (isLandscape)
+            Positioned(
+              top: chromeCenter - 22,
+              right: 12,
+              child: ExitFullscreenButton(
+                onTap: () => AppVideoPlayer.toggleOrientation(context),
+              ),
+            ),
         ],
       ),
     );

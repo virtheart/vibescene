@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 import '../core/theme/app_colors.dart';
@@ -57,23 +58,36 @@ class GlassNavBar extends StatelessWidget {
   /// 导航栏悬浮上下边距（"始终显示"模式底部距离减半）
   final double verticalPadding;
 
-  static const List<GlassTab> _tabs = [
-    GlassTab(
-      label: 'Home',
-      icon: Icon(Icons.home_outlined),
-      activeIcon: Icon(Icons.home),
-    ),
-    GlassTab(
-      label: 'Theater',
-      icon: Icon(Icons.theaters_outlined),
-      activeIcon: Icon(Icons.theaters),
-    ),
-    GlassTab(
-      label: 'Profile',
-      icon: Icon(Icons.person_outline),
-      activeIcon: Icon(Icons.person),
-    ),
+  /// 三个 tab 对应的 SVG 图标资源（Home / Theater / Profile）。
+  /// Theater（短剧）以 [ic_video] 表示；Profile（我的）以 [ic_profile] 表示
+  static const List<String> _tabAssets = [
+    'assets/svg/ic_home.svg',
+    'assets/svg/ic_video.svg',
+    'assets/svg/ic_profile.svg',
   ];
+
+  /// 三个 tab 文案（与 [_tabAssets] 一一对应）
+  static const List<String> _tabLabels = ['首页', '短剧', '我的'];
+
+  /// 生成带主题色着色的 tab 图标：未选中=未选中文字色，选中=主色（戏浪蓝）。
+  /// SVG 是黑色剪影，用 [BlendMode.srcIn] 整体着色以跟随深浅外观 / 选中态
+  static Widget _tabIcon(String asset, Color color, {double size = 24}) =>
+      SvgPicture.asset(
+        asset,
+        width: size,
+        height: size,
+        colorFilter: ColorFilter.mode(color, BlendMode.srcIn),
+      );
+
+  /// 按当前亮度构建 tab 列表（未选中色随深浅外观切换：深底白、浅底黑）
+  List<GlassTab> _buildTabs(Color unselectedColor) => List<GlassTab>.generate(
+    _tabLabels.length,
+    (i) => GlassTab(
+      label: _tabLabels[i],
+      icon: _tabIcon(_tabAssets[i], unselectedColor),
+      activeIcon: _tabIcon(_tabAssets[i], AppColors.primary),
+    ),
+  );
 
   /// 未提供亮度覆盖时的默认外观（深色视频页 → 白色图标文字）
   static final ValueNotifier<Brightness> _kDefaultDark =
@@ -90,7 +104,7 @@ class GlassNavBar extends StatelessWidget {
             ? Colors.black87
             : Colors.white.withValues(alpha: 0.85);
         return GlassTabBar.searchable(
-          tabs: _tabs,
+          tabs: _buildTabs(unselectedLabelColor),
           selectedIndex: currentIndex,
           onTabSelected: onSelect,
           // 悬浮边距（左右 / 上下）：由外部控制，始终显示模式减半
@@ -103,16 +117,14 @@ class GlassNavBar extends StatelessWidget {
             onSearchToggle: onSearchToggle,
             onSearchFocusChanged: onSearchFocusChanged,
             // 折叠后显示选中 tab 的图标（参照 demo 的 collapsedLogoBuilder）
-            collapsedLogoBuilder: (context) {
-              final tab = _tabs[currentIndex];
-              final icon = tab.activeIcon ?? tab.icon;
-              if (icon is Icon) {
-                return Center(
-                  child: Icon(icon.icon, color: AppColors.primary, size: 22),
-                );
-              }
-              return icon ?? const SizedBox.shrink();
-            },
+            // 折叠后显示选中 tab 的图标（SvgPicture，主色着色）
+            collapsedLogoBuilder: (context) => Center(
+              child: _tabIcon(
+                _tabAssets[currentIndex],
+                AppColors.primary,
+                size: 22,
+              ),
+            ),
             // 搜索关键词输入 / 提交（转发给 SearchController）
             onChanged: onQueryChanged ?? (_) {},
             onSubmitted: onSearchSubmitted ?? (_) {},
@@ -125,6 +137,9 @@ class GlassNavBar extends StatelessWidget {
           adaptiveBrightness: true,
           brightnessOverride: brightnessOverride,
           selectedIconColor: AppColors.primary,
+          // 未选中图标色跟随深浅外观（浅色页黑、深色视频页白），
+          // 与未选中文字色保持一致
+          unselectedIconColor: unselectedLabelColor,
           selectedLabelColor: AppColors.primary,
           // tab 文字样式：去除下划线装饰，并保持与 labelFontSize 一致的字号
           // （textStyle 会覆盖 labelFontSize，必须显式带上 fontSize）
@@ -132,11 +147,11 @@ class GlassNavBar extends StatelessWidget {
           // 选中项由 selectedLabelColor（主色）覆盖。
           textStyle: TextStyle(
             decoration: TextDecoration.none,
-            fontSize: 10,
+            fontSize: 12,
             color: unselectedLabelColor,
           ),
           iconSize: 24,
-          labelFontSize: 10,
+          labelFontSize: 12,
           iconLabelSpacing: 0,
           barHeight: 56,
           // 选中指示器：灰色玻璃胶囊（半透明黑灰，iOS 26 液态玻璃风格）

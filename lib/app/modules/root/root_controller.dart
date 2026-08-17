@@ -1,8 +1,11 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:get/get.dart';
+import 'package:window_manager/window_manager.dart';
 
+import '../../core/app_constants.dart';
 import '../search/search_controller.dart' as search;
 
 /// 根页面控制器：管理底部导航栏选中状态、
@@ -12,7 +15,7 @@ import '../search/search_controller.dart' as search;
 /// - 鼠标移入顶部 / 底部感应区悬停 1 秒 → 显示；
 /// - 鼠标移出（含导航栏 / 标题栏本体）超过 6 秒 → 隐藏；
 /// - 播放设置抽屉打开期间强制隐藏。
-class RootController extends GetxController {
+class RootController extends GetxController with RouteAware {
   /// 当前选中的底部导航索引
   final RxInt currentIndex = 0.obs;
 
@@ -31,12 +34,16 @@ class RootController extends GetxController {
   /// 倍速快进中（长按左右两侧触发）：强制隐藏标题栏/导航栏/覆盖层全部 UI
   final RxBool boostActive = false.obs;
 
+  /// 是否被二级页面（如登录页）覆盖：覆盖时暂停视频，返回时恢复
+  final RxBool covered = false.obs;
+
   /// 底部导航栏内容感知亮度（浅色背景 → 浅色外观 → 黑色图标文字）。
   ///
   /// 视频页面（Home / Theater）为深色背景保持深色外观（白色图标文字）；
   /// 个人中心与搜索页为浅色背景，切换为浅色外观使图标文字自动变黑。
-  final ValueNotifier<Brightness> navBrightness =
-      ValueNotifier<Brightness>(Brightness.dark);
+  final ValueNotifier<Brightness> navBrightness = ValueNotifier<Brightness>(
+    Brightness.dark,
+  );
 
   /// 鼠标移入感应区后显示 UI 的延时
   static const Duration hoverShowDelay = Duration(milliseconds: 500);
@@ -46,6 +53,12 @@ class RootController extends GetxController {
 
   Timer? _hoverShowTimer;
   Timer? _hoverHideTimer;
+
+  /// 侧滑退出二次确认：是否已进入「再次滑动可退出」状态
+  bool _exitArmed = false;
+
+  /// 二次确认的 1 秒倒计时（超时取消本次退出状态）
+  Timer? _exitTimer;
 
   /// 切换底部导航（点击导航栏 tab，属控件操作：保持显示）
   void changeIndex(int index) {
@@ -161,10 +174,85 @@ class RootController extends GetxController {
     }
   }
 
+  // ── 系统返回（侧滑退出）──────────────────────────────────────
+
+  /// 处理系统返回手势（Android 边缘侧滑 / iOS 边缘返回）：
+  /// 1. 优先关闭已打开的浮层（播放设置抽屉 / 搜索）；
+  /// 2. 其余走「二次侧滑退出」确认：首次侧滑 Toast「再次滑动可退出」，
+  ///    1 秒内再次侧滑则直接退出应用；超 1 秒未操作则重置，下次仍需从首次开始。
+  void handleBack() {
+    if (drawerVisible.value) {
+      closeDrawer();
+      return;
+    }
+    if (searchFocused.value || searchActive.value) {
+      setSearchFocused(false);
+      setSearchActive(false);
+      return;
+    }
+    if (_exitArmed) {
+      _exitArmed = false;
+      _exitTimer?.cancel();
+      _exitApp();
+      return;
+    }
+    _exitArmed = true;
+    _showExitHint();
+    _exitTimer = Timer(const Duration(seconds: 1), () {
+      _exitArmed = false;
+    });
+  }
+
+  /// 退出应用：桌面端关闭窗口，移动端结束 Activity（回到桌面）
+  Future<void> _exitApp() async {
+    if (AppConstants.isDesktop) {
+      await windowManager.close();
+    } else {
+      SystemNavigator.pop();
+    }
+  }
+
+  /// 底部居中 Toast 提示（类似系统 Toast，无标题、短时长）
+  void _showExitHint() {
+    Get.rawSnackbar(
+      message: '再次滑动可退出',
+      messageText: const Text(
+        '再次滑动可退出',
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          color: Colors.white,
+          fontSize: 14,
+          decoration: TextDecoration.none,
+        ),
+      ),
+      snackPosition: SnackPosition.BOTTOM,
+      backgroundColor: Colors.black87,
+      borderRadius: 24,
+      margin: const EdgeInsets.fromLTRB(96, 0, 96, 140),
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+      duration: const Duration(seconds: 1),
+    );
+  }
+
+  // ── 路由覆盖（二级页面压栈 / 返回）───────────────────────────
+
+  /// 有二级页面（如登录页）压栈到本页之上：标记被覆盖 → 暂停视频
+  @override
+  void didPushNext() {
+    covered.value = true;
+  }
+
+  /// 上层二级页面弹出，回到本页：取消覆盖 → 恢复播放
+  @override
+  void didPopNext() {
+    covered.value = false;
+  }
+
   @override
   void onClose() {
     _hoverShowTimer?.cancel();
     _hoverHideTimer?.cancel();
+    _exitTimer?.cancel();
     navBrightness.dispose();
     super.onClose();
   }

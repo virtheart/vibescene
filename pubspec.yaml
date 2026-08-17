@@ -40,6 +40,8 @@ dependencies:
   flutter_svg: ^2.3.0
   liquid_glass_widgets: ^0.29.6
   shared_preferences: ^2.3.0
+  connectivity_plus: ^6.1.0
+  wakelock_plus: ^1.2.0
 
 dev_dependencies:
   flutter_test:

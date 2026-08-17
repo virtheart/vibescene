@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:get/get.dart';
 
 import '../core/format_utils.dart';
@@ -37,13 +38,13 @@ class _VideoActionBarState extends State<VideoActionBar> {
   }
 
   void _share() => Get.snackbar(
-        '提示',
-        '暂未实现分享',
-        snackPosition: SnackPosition.BOTTOM,
-        backgroundColor: Colors.black87,
-        colorText: Colors.white,
-        duration: const Duration(milliseconds: 1600),
-      );
+    '提示',
+    '暂未实现分享',
+    snackPosition: SnackPosition.BOTTOM,
+    backgroundColor: Colors.black87,
+    colorText: Colors.white,
+    duration: const Duration(milliseconds: 1600),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -56,40 +57,53 @@ class _VideoActionBarState extends State<VideoActionBar> {
     });
   }
 
+  /// 生成带主题色着色的 SVG 图标：深色视频页上着白色，选中态按语义变色。
+  /// SVG 为黑色剪影，用 [BlendMode.srcIn] 整体着色
+  Widget _svgIcon(String asset, Color color, {double size = 28}) =>
+      SvgPicture.asset(
+        asset,
+        width: size,
+        height: size,
+        fit: BoxFit.contain,
+        colorFilter: ColorFilter.mode(color, BlendMode.srcIn),
+      );
+
   Widget _build() {
     final meta = widget.meta;
 
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        // 收藏
+        // 收藏（ic_collect，选中变黄）
         _ActionButton(
-          icon: collected ? Icons.star : Icons.star_border,
-          color: collected ? Colors.amber : Colors.white,
+          icon: _svgIcon(
+            'assets/svg/ic_collect.svg',
+            collected ? Colors.amber : Colors.white,
+          ),
           label: formatCount(meta.collects + (collected ? 1 : 0)),
           onTap: _toggleCollect,
         ),
         const SizedBox(height: 18),
-        // 评论
+        // 评论（ic_comment）
         _ActionButton(
-          icon: Icons.mode_comment_outlined,
-          color: Colors.white,
+          icon: _svgIcon('assets/svg/ic_comment.svg', Colors.white),
           label: formatCount(meta.comments),
           onTap: _openComments,
         ),
         const SizedBox(height: 18),
-        // 点赞
+        // 点赞（ic_like，选中变红）
         _ActionButton(
-          icon: liked ? Icons.favorite : Icons.favorite_border,
-          color: liked ? Colors.redAccent : Colors.white,
+          icon: _svgIcon(
+            'assets/svg/ic_like.svg',
+            liked ? Colors.redAccent : Colors.white,
+          ),
           label: formatCount(meta.likes + (liked ? 1 : 0)),
           onTap: _toggleLike,
         ),
         const SizedBox(height: 18),
-        // 分享（无数量）
+        // 分享（ic_share，无数量；尺寸略小于上方图标，与其他元素更协调）
         _ActionButton(
-          icon: Icons.ios_share,
-          color: Colors.white,
+          icon: _svgIcon('assets/svg/ic_share.svg', Colors.white, size: 22),
           onTap: _share,
         ),
       ],
@@ -97,17 +111,12 @@ class _VideoActionBarState extends State<VideoActionBar> {
   }
 }
 
-/// 单个操作按钮：图标 + 可选数量
+/// 单个操作按钮：图标 + 可选数量。
+/// [icon] 已由调用方着色并定尺寸（通常为 [SvgPicture]）
 class _ActionButton extends StatelessWidget {
-  const _ActionButton({
-    required this.icon,
-    required this.color,
-    required this.onTap,
-    this.label,
-  });
+  const _ActionButton({required this.icon, required this.onTap, this.label});
 
-  final IconData icon;
-  final Color color;
+  final Widget icon;
   final VoidCallback onTap;
 
   /// 数量标签（null 则不显示，如分享）
@@ -122,7 +131,7 @@ class _ActionButton extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 28, color: color, shadows: const [shadow]),
+          icon,
           if (label != null) ...[
             const SizedBox(height: 4),
             Text(

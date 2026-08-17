@@ -4,6 +4,8 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'app/core/app_constants.dart';
+import 'app/core/app_route_observer.dart';
+import 'app/core/system_ui.dart';
 import 'app/core/theme/app_colors.dart';
 import 'app/routes/app_pages.dart';
 
@@ -13,6 +15,10 @@ void main() async {
   // 窗口配置仅桌面端生效；移动端跳过（window_manager 无移动端实现）
   if (AppConstants.isDesktop) {
     await _initDesktopWindow();
+  } else {
+    // 移动端：初始化系统 UI 为竖屏 edge-to-edge（透明状态栏/导航栏，
+    // 避免安卓底部"小白条"区域背景泛白），首帧前应用避免闪烁。
+    SystemUi.applyPortrait();
   }
 
   // 初始化液态玻璃渲染器（预热 Shader，避免首屏闪烁）
@@ -25,21 +31,11 @@ void main() async {
 Future<void> _initDesktopWindow() async {
   await windowManager.ensureInitialized();
 
-  // 固定宽高比（iPhone 14 比例）
-  const double aspectRatio = 390 / 844; // ≈ 0.462
-
-  // 默认窗口尺寸：宽度 362，高度按比例换算并取整，不出现小数点。
-  // 注：362/364/360 换算后均非整数（362→783.4、364→787.7、360→779.1），
-  //     360 最接近整数（偏差 0.08px）；这里按首选 362 → 783。
-  const double defaultWidth = 362;
-  final Size defaultSize = Size(
-    defaultWidth,
-    (defaultWidth / aspectRatio).roundToDouble(),
-  );
-
-  // 最小/最大尺寸由比例推导，保证与比例严格一致
-  final Size minSize = Size(300, (300 / aspectRatio).roundToDouble()); // 649
-  final Size maxSize = Size(800, (800 / aspectRatio).roundToDouble()); // 1731
+  // 窗口尺寸统一由 AppConstants 维护（iPhone 14 竖屏比例 390:844）。
+  // 默认尺寸 = 最小尺寸 390×844（不能再缩小）。
+  final Size defaultSize = AppConstants.windowMinSize;
+  final Size minSize = AppConstants.windowMinSize;
+  final Size maxSize = AppConstants.windowMaxSize;
 
   // 窗口选项
   final windowOptions = WindowOptions(
@@ -61,7 +57,7 @@ Future<void> _initDesktopWindow() async {
   });
 
   // 原生宽高比约束：macOS/Windows 拖拽过程中实时锁比例
-  await windowManager.setAspectRatio(aspectRatio);
+  await windowManager.setAspectRatio(AppConstants.windowAspectRatio);
 
   // 透明圆角窗口：关闭系统矩形阴影，窗口轮廓完全由 Flutter 内容圆角决定
   await windowManager.setHasShadow(false);
@@ -77,6 +73,8 @@ class MyApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       initialRoute: AppPages.initial,
       getPages: AppPages.routes,
+      // 路由观察者：根页面据此感知被二级页面（如登录页）覆盖 → 暂停视频
+      navigatorObservers: [appRouteObserver],
       theme: ThemeData(
         // 品牌主色 · 戏浪蓝：导航栏、按钮、选中状态
         colorScheme: ColorScheme.fromSeed(seedColor: AppColors.primary),
