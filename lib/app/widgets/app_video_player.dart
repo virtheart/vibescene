@@ -24,14 +24,11 @@ enum _TapZone { left, middle, right }
 /// 双击快进/快退方向
 enum _SeekDirection { backward, forward }
 
-/// 长按倍速快进手势状态机
-enum _BoostPhase {
-  none, // 未加速
-  holding, // 按住加速中（上滑锁定）
-  armed, // 上滑已达标，松开即锁定
-  locked, // 已锁定 2.0x
-  unholding, // 已锁定后再长按：下滑解锁
-  unarmed, // 下滑已达标，松开即解锁
+/// 长按手势状态机
+enum _HoldPhase {
+  none, // 空闲
+  boosting, // 加速中（2x）
+  seeking, // 手动 seek 中（水平移动后）
 }
 
 /// 可复用的单视频播放组件（配合纵向 PageView 信息流使用）：
@@ -172,12 +169,18 @@ class _AppVideoPlayerState extends State<AppVideoPlayer> {
   /// 本播放器是否持有屏幕常亮（避免重复 acquire/release）
   bool _wakelockHeld = false;
 
-  // ── 长按倍速快进状态 ──
-  /// 倍速快进手势状态
-  _BoostPhase _boostPhase = _BoostPhase.none;
+  // ── 长按手势状态 ──
+  /// 长按手势状态
+  _HoldPhase _holdPhase = _HoldPhase.none;
 
-  /// 锁定 / 解锁需上滑（下滑）的最小距离
-  static const double _boostArmDistance = 120;
+  /// seek 模式下的目标位置
+  Duration? _seekTarget;
+
+  /// seek 模式下的初始位置（用于计算 seek 位移）
+  Duration? _seekStartPosition;
+
+  /// 水平拖动阈值：超过此距离进入 seek 模式
+  static const double _seekArmDistance = 30;
 
   /// 当前是否处于暂停态：暂停时中央持久显示"播放"图标提示可继续播放
   bool _showPaused = false;
@@ -199,9 +202,9 @@ class _AppVideoPlayerState extends State<AppVideoPlayer> {
   @override
   void didUpdateWidget(covariant AppVideoPlayer oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // 视频源变化：重新初始化（并释放上一视频残留的倍速快进）
+    // 视频源变化：重新初始化（并释放上一视频残留的长按状态）
     if (widget.assetPath != oldWidget.assetPath) {
-      _releaseBoost();
+      _releaseHold();
       _failed = false;
       _endFired = false;
       _init();
@@ -223,7 +226,7 @@ class _AppVideoPlayerState extends State<AppVideoPlayer> {
     final wasHolding = oldWidget.active || !oldWidget.disposeWhenInactive;
     if (shouldHold != wasHolding) {
       if (!shouldHold) {
-        // 转为释放：释放倍速快进与原生控制器，保留组件状态
+        // 转为释放：释放长按状态与原生控制器，保留组件状态
         _teardown();
       } else if (_controller == null && !_failed) {
         // 重新持有：此前已释放则重新初始化（播放或暂停视 active 而定）
@@ -234,7 +237,7 @@ class _AppVideoPlayerState extends State<AppVideoPlayer> {
     } else if (widget.active != oldWidget.active && shouldHold) {
       // 持有期间仅激活状态变化：失焦暂停 / 回来继续（播完的从头重播）
       if (!widget.active) {
-        _releaseBoost();
+        _releaseHold();
         _pause();
       } else {
         _resume();
@@ -244,8 +247,8 @@ class _AppVideoPlayerState extends State<AppVideoPlayer> {
 
   @override
   void dispose() {
-    // 释放残留的倍速快进（恢复用户倍速、通知 UI 恢复），避免状态泄漏
-    _releaseBoost();
+    // 释放残留的长按状态（恢复用户倍速、通知 UI 恢复），避免状态泄漏
+    _releaseHold();
     _setPlaying(false);
     _controller?.dispose();
     super.dispose();
@@ -364,7 +367,7 @@ class _AppVideoPlayerState extends State<AppVideoPlayer> {
   /// 释放原生播放器但保留本组件状态（页面/索引仍驻留）：
   /// 非当前业务页切走时释放解码器与屏幕常亮，恢复激活后重新初始化。
   void _teardown() {
-    _releaseBoost();
+    _releaseHold();
     _setPlaying(false);
     _controller?.dispose();
     _controller = null;
@@ -404,16 +407,15 @@ class _AppVideoPlayerState extends State<AppVideoPlayer> {
     }
   }
 
-  // ── 长按倍速快进 ─────────────────────────────────────────────
+  // ── 长按手势处理 ─────────────────────────────────────────────
 
-  /// 当前是否处于倍速快进（任一非 none 阶段都按 2.0x 播放）
-  bool get _isBoosting => _boostPhase != _BoostPhase.none;
+  /// 当前是否处于加速/seek 状态
+  bool get _isHolding => _holdPhase != _HoldPhase.none;
 
-  /// 实际应施加到播放器的倍速：倍速快进中固定 2.0，否则用用户设置倍速。
-  /// 用户设置的倍速与临时快进倍速分离，避免临时 2.0 覆盖并泄漏到下一个视频。
-  double get _effectiveSpeed => _isBoosting ? 2.0 : widget.speed;
+  /// 实际应施加到播放器的倍速：加速/seek 中固定 2.0，否则用用户设置倍速。
+  double get _effectiveSpeed => _isHolding ? 2.0 : widget.speed;
 
-  /// 将倍速直接施加到当前播放器（不改动全局用户设置）
+  /// 将倍速直接施加到当前播放器
   void _applySpeed(double speed) {
     final controller = _controller;
     if (controller != null && controller.value.isInitialized) {
@@ -421,18 +423,19 @@ class _AppVideoPlayerState extends State<AppVideoPlayer> {
     }
   }
 
-  /// 释放倍速快进：恢复用户倍速、通知根层恢复 UI、回到空闲态。
-  /// 在 失活 / 切源 / 销毁 / 取消 / 解锁 时统一调用，防止状态泄漏。
-  void _releaseBoost() {
-    if (_boostPhase == _BoostPhase.none) return;
+  /// 释放长按状态：恢复用户倍速、清理 seek 状态
+  void _releaseHold() {
+    if (_holdPhase == _HoldPhase.none) return;
     _applySpeed(widget.speed);
-    _boostPhase = _BoostPhase.none;
-    // 通知根层恢复 UI：延后到帧末执行，避免在 didUpdateWidget / dispose
-    // 这类 build 阶段同步改动 Rx 触发 Obx 的 "setState during build"。
+    _holdPhase = _HoldPhase.none;
+    _seekTarget = null;
+    _seekStartPosition = null;
+    // 通知根层恢复 UI
     final onChanged = widget.onBoostChanged;
     if (onChanged != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) => onChanged(false));
     }
+    if (mounted) setState(() {});
   }
 
   /// 单击：仅中间区域切换暂停/播放 + 通知根层隐藏 UI
@@ -503,124 +506,89 @@ class _AppVideoPlayerState extends State<AppVideoPlayer> {
     return _TapZone.middle;
   }
 
-  /// 长按左右侧：2.0 倍速加速；已锁定则进入"下滑解锁"模式
-  void _startBoost() {
-    if (_boostPhase == _BoostPhase.locked) {
-      _boostPhase = _BoostPhase.unholding;
-      HapticFeedback.lightImpact();
-    } else {
-      _applySpeed(2.0);
-      _boostPhase = _BoostPhase.holding;
-      widget.onBoostChanged?.call(true);
-      HapticFeedback.lightImpact();
-    }
-    if (mounted) setState(() {});
-  }
-
-  /// 按住期间上滑 / 下滑更新锁定状态：达阈值切换提示文案并震动反馈
-  void _updateBoost(Offset delta) {
-    final upDist = -delta.dy;
-    final downDist = delta.dy;
-    switch (_boostPhase) {
-      case _BoostPhase.holding:
-        if (upDist >= _boostArmDistance) {
-          setState(() => _boostPhase = _BoostPhase.armed);
-          HapticFeedback.mediumImpact();
-        }
-        break;
-      case _BoostPhase.armed:
-        if (upDist < _boostArmDistance) {
-          setState(() => _boostPhase = _BoostPhase.holding);
-        }
-        break;
-      case _BoostPhase.unholding:
-        if (downDist >= _boostArmDistance) {
-          setState(() => _boostPhase = _BoostPhase.unarmed);
-          HapticFeedback.mediumImpact();
-        }
-        break;
-      case _BoostPhase.unarmed:
-        if (downDist < _boostArmDistance) {
-          setState(() => _boostPhase = _BoostPhase.unholding);
-        }
-        break;
-      default:
-        break;
-    }
-  }
-
-  /// 松开手指：按当前状态 锁定 / 取消 / 解锁
-  void _finishBoost() {
-    switch (_boostPhase) {
-      case _BoostPhase.armed:
-        // 上滑达标并松开 → 锁定 2.0x
-        _boostPhase = _BoostPhase.locked;
-        HapticFeedback.heavyImpact();
-        break;
-      case _BoostPhase.holding:
-        // 未达标松开 → 取消加速，恢复原倍速与 UI
-        _cancelBoost();
-        break;
-      case _BoostPhase.unarmed:
-        // 下滑达标并松开 → 解锁，恢复用户倍速与 UI
-        _applySpeed(widget.speed);
-        widget.onBoostChanged?.call(false);
-        _boostPhase = _BoostPhase.none;
-        HapticFeedback.mediumImpact();
-        break;
-      case _BoostPhase.unholding:
-        // 未达标松开 → 保持锁定
-        _boostPhase = _BoostPhase.locked;
-        break;
-      default:
-        break;
-    }
-    if (mounted) setState(() {});
-  }
-
-  /// 取消加速：恢复用户倍速并恢复 UI
-  void _cancelBoost() {
-    _applySpeed(widget.speed);
-    widget.onBoostChanged?.call(false);
-    _boostPhase = _BoostPhase.none;
-    if (mounted) setState(() {});
-  }
-
   // ── 长按 / 单击（GestureDetector，参与手势竞技场） ────────────
 
-  /// 长按开始：左右 30% → 2.0 倍速快进；中间 40% → 播放设置抽屉。
-  /// 长按胜出竞技场后，同一手指的拖动被拒绝 → 上滑锁定倍速不带动翻页
-  void _onLongPressStart(LongPressStartDetails details) {
+  /// 长按开始：左右 → 进入加速模式
+  void _handleLongPressStart(LongPressStartDetails details) {
     final zone = _zoneOf(details.globalPosition);
     if (zone == _HoldZone.middle) {
       widget.onLongPressSettings?.call();
-    } else {
-      _startBoost();
+      return;
+    }
+    // 左右区域：进入加速模式
+    _applySpeed(2.0);
+    _holdPhase = _HoldPhase.boosting;
+    _seekTarget = null;
+    _seekStartPosition = null;
+    widget.onBoostChanged?.call(true);
+    HapticFeedback.lightImpact();
+    if (mounted) setState(() {});
+  }
+
+  /// 长按拖动：水平移动超过阈值进入 seek 模式
+  void _handleLongPressMoveUpdate(LongPressMoveUpdateDetails details) {
+    if (_holdPhase == _HoldPhase.none) return;
+
+    final dx = details.offsetFromOrigin.dx.abs();
+
+    // 加速模式下，水平移动超过阈值 → 进入 seek 模式
+    if (_holdPhase == _HoldPhase.boosting && dx >= _seekArmDistance) {
+      _holdPhase = _HoldPhase.seeking;
+      // 记录初始位置
+      final controller = _controller;
+      if (controller != null && controller.value.isInitialized) {
+        _seekStartPosition = controller.value.position;
+        _seekTarget = controller.value.position;
+      }
+      HapticFeedback.mediumImpact();
+      if (mounted) setState(() {});
+    }
+
+    // seek 模式下，继续水平移动更新目标位置
+    if (_holdPhase == _HoldPhase.seeking && _seekStartPosition != null) {
+      final controller = _controller;
+      if (controller != null && controller.value.isInitialized) {
+        final duration = controller.value.duration;
+        // 水平位移转换为时间位移：1像素 ≈ 20ms
+        final offsetMs = (details.offsetFromOrigin.dx * 20).round();
+        var newPosition = _seekStartPosition! + Duration(milliseconds: offsetMs);
+        // 限制在有效范围内
+        if (newPosition < Duration.zero) newPosition = Duration.zero;
+        if (newPosition > duration) newPosition = duration;
+        _seekTarget = newPosition;
+        // 暂停播放，显示 seek 位置
+        controller.pause();
+        controller.seekTo(newPosition);
+        if (mounted) setState(() {});
+      }
     }
   }
 
-  /// 长按拖动：上滑锁定 / 下滑解锁倍速
-  void _onLongPressMoveUpdate(LongPressMoveUpdateDetails details) {
-    if (_boostPhase == _BoostPhase.none) return;
-    _updateBoost(details.offsetFromOrigin);
+  /// 长按松开
+  void _handleLongPressEnd(LongPressEndDetails details) {
+    if (_holdPhase == _HoldPhase.none) return;
+
+    if (_holdPhase == _HoldPhase.seeking) {
+      // seek 模式：从目标位置继续播放
+      final controller = _controller;
+      if (controller != null && controller.value.isInitialized) {
+        controller.play();
+      }
+    }
+
+    // 恢复用户倍速
+    _applySpeed(widget.speed);
+    _holdPhase = _HoldPhase.none;
+    _seekTarget = null;
+    _seekStartPosition = null;
+    widget.onBoostChanged?.call(false);
+    HapticFeedback.lightImpact();
+    if (mounted) setState(() {});
   }
 
-  /// 长按松开：按当前状态 锁定 / 取消 / 解锁
-  void _onLongPressEnd(LongPressEndDetails details) {
-    if (_boostPhase != _BoostPhase.none) {
-      _finishBoost();
-    }
-  }
-
-  /// 长按手势被系统打断：加速未锁定则取消；解锁中途回到锁定
-  void _onLongPressCancel() {
-    if (_boostPhase == _BoostPhase.holding ||
-        _boostPhase == _BoostPhase.armed) {
-      _cancelBoost();
-    } else if (_boostPhase == _BoostPhase.unholding ||
-        _boostPhase == _BoostPhase.unarmed) {
-      setState(() => _boostPhase = _BoostPhase.locked);
-    }
+  /// 长按手势被系统打断
+  void _handleLongPressCancel() {
+    _releaseHold();
   }
 
   /// 倍速 / 连播设置变化时刷新播放器（由 didUpdateWidget 触发）
@@ -645,6 +613,11 @@ class _AppVideoPlayerState extends State<AppVideoPlayer> {
     // 横视频 + 当前激活页：显示全屏 / 退出全屏按钮
     final showFullscreenButton = widget.active && isHorizontalVideo;
 
+    // 视频超过1分钟显示进度条
+    final showProgress = controller != null &&
+        controller.value.isInitialized &&
+        controller.value.duration.inSeconds > 60;
+
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -654,10 +627,10 @@ class _AppVideoPlayerState extends State<AppVideoPlayer> {
           behavior: HitTestBehavior.opaque,
           onTapDown: _handleTap,
           onDoubleTapDown: _handleDoubleTap,
-          onLongPressStart: _onLongPressStart,
-          onLongPressMoveUpdate: _onLongPressMoveUpdate,
-          onLongPressEnd: _onLongPressEnd,
-          onLongPressCancel: _onLongPressCancel,
+          onLongPressStart: _handleLongPressStart,
+          onLongPressMoveUpdate: _handleLongPressMoveUpdate,
+          onLongPressEnd: _handleLongPressEnd,
+          onLongPressCancel: _handleLongPressCancel,
           child: _buildPlayer(widget.fitMode),
         ),
         // 全屏控制：竖屏时"全屏播放"按钮贴在视频画面正下方，
@@ -669,15 +642,23 @@ class _AppVideoPlayerState extends State<AppVideoPlayer> {
           size: size,
           controller: controller,
         ),
-        // 长按倍速快进：底部提示（2.0 倍速快进中 + 锁定/解锁操作提示）。
+        // 进度条：视频超过1分钟显示
+        if (showProgress)
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: _buildProgressBar(controller!, isHorizontalVideo),
+          ),
+        // 长按状态：加速/seek 提示
         // IgnorePointer：点击穿透到视频，不影响单击暂停/播放
-        if (_boostPhase != _BoostPhase.none)
+        if (_holdPhase != _HoldPhase.none)
           Positioned(
             left: 0,
             right: 0,
             bottom: 220,
             child: IgnorePointer(
-              child: Center(child: _BoostOverlay(phase: _boostPhase)),
+              child: Center(child: _HoldOverlay(phase: _holdPhase, seekTarget: _seekTarget)),
             ),
           ),
         // 双击快进/快退：左右两侧的视觉反馈
@@ -693,6 +674,89 @@ class _AppVideoPlayerState extends State<AppVideoPlayer> {
             ),
           ),
       ],
+    );
+  }
+
+  /// 构建进度条
+  /// 16:9 视频：显示在视频下方（absolute position）
+  /// 其他视频：显示在底部
+  Widget _buildProgressBar(VideoPlayerController controller, bool isHorizontalVideo) {
+    final duration = controller.value.duration;
+    final position = controller.value.position;
+    final progress = duration.inMilliseconds > 0
+        ? position.inMilliseconds / duration.inMilliseconds
+        : 0.0;
+
+    // 格式化时间
+    String formatDuration(Duration d) {
+      final minutes = d.inMinutes;
+      final seconds = d.inSeconds.remainder(60);
+      return '${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}';
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.bottomCenter,
+          end: Alignment.topCenter,
+          colors: [
+            Colors.black.withValues(alpha: 0.6),
+            Colors.transparent,
+          ],
+        ),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // 进度条
+          SliderTheme(
+            data: SliderThemeData(
+              trackHeight: 2,
+              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+              overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
+              activeTrackColor: Colors.white,
+              inactiveTrackColor: Colors.white.withValues(alpha: 0.3),
+              thumbColor: Colors.white,
+              overlayColor: Colors.white.withValues(alpha: 0.2),
+            ),
+            child: Slider(
+              value: progress.clamp(0.0, 1.0),
+              onChanged: (value) {
+                final newPosition = Duration(
+                  milliseconds: (value * duration.inMilliseconds).round(),
+                );
+                controller.seekTo(newPosition);
+              },
+            ),
+          ),
+          // 时间显示
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  formatDuration(position),
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: Colors.white,
+                    decoration: TextDecoration.none,
+                  ),
+                ),
+                Text(
+                  formatDuration(duration),
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: Colors.white70,
+                    decoration: TextDecoration.none,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -960,37 +1024,41 @@ class _FullscreenButton extends StatelessWidget {
   }
 }
 
-/// 长按倍速快进底部提示：主文案（2.0 倍速快进中）+ 锁定 / 解锁操作提示
-class _BoostOverlay extends StatelessWidget {
-  const _BoostOverlay({required this.phase});
+/// 长按状态底部提示：加速中 / seek 中
+class _HoldOverlay extends StatelessWidget {
+  const _HoldOverlay({required this.phase, this.seekTarget});
 
-  final _BoostPhase phase;
+  final _HoldPhase phase;
+  final Duration? seekTarget;
 
   @override
   Widget build(BuildContext context) {
+    String formatDuration(Duration d) {
+      final minutes = d.inMinutes;
+      final seconds = d.inSeconds.remainder(60);
+      return '${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}';
+    }
+
     final hint = switch (phase) {
-      _BoostPhase.holding => '上滑锁定倍速',
-      _BoostPhase.armed => '松开锁定倍速',
-      _BoostPhase.locked => '长按左右，下滑取消锁定',
-      _BoostPhase.unholding => '下滑取消锁定倍速',
-      _BoostPhase.unarmed => '松开取消锁定',
-      _BoostPhase.none => '',
+      _HoldPhase.boosting => '2.0 倍速快进中',
+      _HoldPhase.seeking => '松开继续播放',
+      _HoldPhase.none => '',
     };
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        _pill(
-          icon: Icons.fast_forward_rounded,
-          text: '2.0 倍速快进中',
-          primary: true,
-        ),
-        const SizedBox(height: 10),
-        _pill(text: hint),
-      ],
+
+    final text = phase == _HoldPhase.seeking && seekTarget != null
+        ? '定位 ${formatDuration(seekTarget!)}'
+        : hint;
+
+    return _pill(
+      icon: phase == _HoldPhase.boosting
+          ? Icons.fast_forward_rounded
+          : Icons.drag_handle,
+      text: text,
+      primary: phase == _HoldPhase.boosting,
     );
   }
 
-  /// 玻璃提示胶囊：主文案用品牌主色高亮，提示文案半透明白
+  /// 玻璃提示胶囊
   Widget _pill({IconData? icon, required String text, bool primary = false}) {
     return ClipRRect(
       borderRadius: BorderRadius.circular(22),
