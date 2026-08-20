@@ -10,20 +10,30 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
 
+import 'package:vibescene/app/data/video_repository.dart';
+import 'package:vibescene/app/modules/auth/auth_controller.dart';
 import 'package:vibescene/app/modules/root/root_controller.dart';
 import 'package:vibescene/main.dart';
 
 import 'fake_video_player_platform.dart';
 
 void main() {
-  setUpAll(() {
-    // 测试环境无原生播放器，注入假平台使视频组件正常初始化
+  setUp(() {
+    Get.reset();
+    // 模拟已登录并注入本地视频替身，脱离网络构建信息流
+    TokenCache.token = 'test-token';
+    SharedPreferences.setMockInitialValues({});
+    Get.put<VideoRepository>(MockVideoRepository());
     VideoPlayerPlatform.instance = FakeVideoPlayerPlatform();
+    TestWidgetsFlutterBinding.ensureInitialized();
   });
 
-  TestWidgetsFlutterBinding.ensureInitialized();
+  tearDown(() {
+    TokenCache.token = '';
+  });
 
   testWidgets('底部感应区悬停 1 秒显示 UI，移出 6 秒隐藏', (WidgetTester tester) async {
     await tester.pumpWidget(const MyApp());

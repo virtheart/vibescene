@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
 import '../../core/theme/app_colors.dart';
+import '../../routes/app_routes.dart';
+import 'auth_controller.dart';
 
 /// 登录页：点击首页左上角菜单「登录」进入。
 ///
@@ -96,27 +98,45 @@ class _LoginCard extends StatefulWidget {
 }
 
 class _LoginCardState extends State<_LoginCard> {
-  final TextEditingController _phone = TextEditingController();
-  final TextEditingController _code = TextEditingController();
+  final TextEditingController _username = TextEditingController();
+  final TextEditingController _password = TextEditingController();
   bool _obscure = true;
+  bool _loading = false;
 
   @override
   void dispose() {
-    _phone.dispose();
-    _code.dispose();
+    _username.dispose();
+    _password.dispose();
     super.dispose();
   }
 
-  void _submit() {
-    Get.snackbar(
-      '提示',
-      '登录功能演示：已提交手机号 ${_phone.text.trim()}',
-      snackPosition: SnackPosition.BOTTOM,
-      backgroundColor: Colors.black87,
-      colorText: Colors.white,
-      duration: const Duration(milliseconds: 1800),
-    );
+  Future<void> _submit() async {
+    final username = _username.text.trim();
+    final password = _password.text;
+    if (username.isEmpty || password.isEmpty) {
+      _toast('请输入账号和密码');
+      return;
+    }
+    setState(() => _loading = true);
+    try {
+      await Get.find<AuthController>().login(username, password);
+      // 登录成功：进入主界面（替换当前登录页）
+      Get.offNamed(AppRoutes.root);
+    } catch (_) {
+      if (mounted) _toast('登录失败，请检查账号密码');
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
   }
+
+  void _toast(String msg) => Get.snackbar(
+    '提示',
+    msg,
+    snackPosition: SnackPosition.BOTTOM,
+    backgroundColor: Colors.black87,
+    colorText: Colors.white,
+    duration: const Duration(milliseconds: 1800),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -158,14 +178,14 @@ class _LoginCardState extends State<_LoginCard> {
               ),
               const SizedBox(height: 24),
               _InputField(
-                controller: _phone,
-                hint: '手机号',
-                prefixIcon: Icons.phone_iphone_rounded,
-                keyboardType: TextInputType.phone,
+                controller: _username,
+                hint: '账号',
+                prefixIcon: Icons.person_outline_rounded,
+                textInputAction: TextInputAction.next,
               ),
               const SizedBox(height: 14),
               _InputField(
-                controller: _code,
+                controller: _password,
                 hint: '密码',
                 prefixIcon: Icons.lock_outline_rounded,
                 obscure: _obscure,
@@ -194,8 +214,8 @@ class _LoginCardState extends State<_LoginCard> {
                       borderRadius: BorderRadius.circular(25),
                     ),
                   ),
-                  child: const Text(
-                    '登录',
+                  child: Text(
+                    _loading ? '登录中…' : '登录',
                     style: TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.w600,
@@ -242,7 +262,7 @@ class _InputField extends StatelessWidget {
     required this.prefixIcon,
     this.obscure = false,
     this.suffix,
-    this.keyboardType,
+    this.textInputAction,
   });
 
   final TextEditingController controller;
@@ -250,14 +270,14 @@ class _InputField extends StatelessWidget {
   final IconData prefixIcon;
   final bool obscure;
   final Widget? suffix;
-  final TextInputType? keyboardType;
+  final TextInputAction? textInputAction;
 
   @override
   Widget build(BuildContext context) {
     return TextField(
       controller: controller,
       obscureText: obscure,
-      keyboardType: keyboardType,
+      textInputAction: textInputAction ?? TextInputAction.done,
       style: const TextStyle(
         color: Colors.white,
         fontSize: 15,

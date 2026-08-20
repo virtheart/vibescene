@@ -12,9 +12,7 @@ import '../core/app_constants.dart';
 import '../core/system_ui.dart';
 import '../core/theme/app_colors.dart';
 import '../core/wakelock_service.dart';
-import '../modules/root/network_controller.dart';
 import '../modules/root/playback_settings_controller.dart';
-import '../modules/root/root_controller.dart';
 import '../routes/app_routes.dart';
 
 /// 长按水平分区：左 30% / 中 40% / 右 30%（中 = 设置，左右 = 倍速快进）
@@ -51,8 +49,16 @@ class AppVideoPlayer extends StatefulWidget {
     required this.assetPath,
     this.active = true,
     this.muted = true,
+    this.speed = 1.0,
+    this.autoAdvance = true,
+    this.fitMode = PlaybackFit.fill,
+    this.retryTick = 0,
+    this.disposeWhenInactive = false,
     this.onLongPressSettings,
     this.onFinished,
+    this.onBoostChanged,
+    this.onTap,
+    this.playerFactory,
   });
 
   /// assets 中的视频路径
@@ -61,14 +67,42 @@ class AppVideoPlayer extends StatefulWidget {
   /// 是否激活（激活才播放，失焦暂停；非当前页保持首帧暂停）
   final bool active;
 
+  /// 失焦时是否释放原生播放器（只保留组件状态，恢复激活后重新初始化）。
+  /// 用于非当前业务页切走时释放解码器资源，避免 IndexedStack 长期驻留多个播放器；
+  /// 信息流内部翻页（相邻页预加载）不开启本开关，保持滑动即播。
+  final bool disposeWhenInactive;
+
   /// 是否静音播放
   final bool muted;
+
+  /// 用户设置的播放倍速（由外层读取全局设置后传入，组件不自取）。
+  /// 临时 2.0 倍速快进独立于本值，不会覆盖/泄漏。
+  final double speed;
+
+  /// 是否自动连续播放（关闭时当前视频循环播放）
+  final bool autoAdvance;
+
+  /// 画面显示模式（充满屏幕 / 原始比例）
+  final PlaybackFit fitMode;
+
+  /// 网络恢复信号计数：自增时若本视频因断网失败则自动重试加载。
+  final int retryTick;
 
   /// 长按 0.5 秒回调（弹出播放设置抽屉）
   final VoidCallback? onLongPressSettings;
 
   /// 播放完成回调（自动连播开启时触发一次；重新激活时重置）
   final VoidCallback? onFinished;
+
+  /// 倍速快进状态回调（进入/退出快进时通知，用于根层隐藏/恢复 UI）。
+  /// 播放器不直接依赖 RootController，由外部统一管理 UI 显隐。
+  final ValueChanged<bool>? onBoostChanged;
+
+  /// 单击视频回调（除暂停/播放外，额外通知根层隐藏 UI）。
+  final VoidCallback? onTap;
+
+  /// 播放器工厂（测试/自定义注入用）：默认 [VideoPlayerController.asset]。
+  final VideoPlayerController Function(String assetPath)? playerFactory;
 
   /// 切换横屏 / 竖屏（供首页顶层"退出横屏"按钮复用，避免逻辑重复）：
   /// - 桌面端：窗口宽高互调（含比例锁与最小/最大尺寸约束同步互换，
@@ -130,15 +164,9 @@ class _AppVideoPlayerState extends State<AppVideoPlayer> {
   /// 本播放器是否持有屏幕常亮（避免重复 acquire/release）
   bool _wakelockHeld = false;
 
-  /// 网络恢复信号订阅（断网期间加载失败 → 恢复后自动重试）
-  StreamSubscription<int>? _netSub;
-
   // ── 长按倍速快进状态 ──
   /// 倍速快进手势状态
   _BoostPhase _boostPhase = _BoostPhase.none;
-
-  /// 加速前的播放倍速（取消 / 解锁时恢复）
-  double _speedBeforeBoost = 1.0;
 
   /// 锁定 / 解锁需上滑（下滑）的最小距离
   static const double _boostArmDistance = 120;
@@ -146,47 +174,66 @@ class _AppVideoPlayerState extends State<AppVideoPlayer> {
   /// 当前是否处于暂停态：暂停时中央持久显示"播放"图标提示可继续播放
   bool _showPaused = false;
 
-  PlaybackSettingsController get _settings =>
-      Get.find<PlaybackSettingsController>();
-
   @override
   void initState() {
     super.initState();
-    _init();
-    _listenNetwork();
-  }
-
-  /// 监听网络恢复：若当前视频因断网未加载成功（[ _failed ]），
-  /// 网络恢复后自动重试加载；已成功加载则恢复时不做任何影响。
-  void _listenNetwork() {
-    if (!Get.isRegistered<NetworkController>()) return;
-    _netSub = Get.find<NetworkController>().reconnectTick.listen((_) {
-      if (_failed && mounted) {
-        _failed = false;
-        _init();
-      }
-    });
+    // 初始即处于"释放"状态（非当前业务页）时不创建原生控制器，
+    // 恢复激活时再初始化，避免 IndexedStack 长期驻留解码器。
+    if (_shouldHold) {
+      _init();
+    }
   }
 
   @override
   void didUpdateWidget(covariant AppVideoPlayer oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // 视频源变化：重新初始化
+    // 视频源变化：重新初始化（并释放上一视频残留的倍速快进）
     if (widget.assetPath != oldWidget.assetPath) {
+      _releaseBoost();
       _failed = false;
       _endFired = false;
       _init();
       return;
     }
-    // 激活状态变化：失焦暂停 / 回来继续（播完的从头重播）
-    if (widget.active != oldWidget.active) {
-      widget.active ? _resume() : _pause();
+    // 播放设置变化：把倍速 / 循环同步到原生播放器
+    if (widget.speed != oldWidget.speed ||
+        widget.autoAdvance != oldWidget.autoAdvance) {
+      applySettings();
+    }
+    // 网络恢复信号：断网期间加载失败 → 恢复后自动重试
+    if (widget.retryTick != oldWidget.retryTick && _failed) {
+      _failed = false;
+      _init();
+    }
+    // 是否应持有原生控制器：激活中必须持有；失焦时若开启释放开关则释放，
+    // 否则（信息流内相邻页预加载）保持暂停以支持滑到即播。
+    final shouldHold = widget.active || !widget.disposeWhenInactive;
+    final wasHolding = oldWidget.active || !oldWidget.disposeWhenInactive;
+    if (shouldHold != wasHolding) {
+      if (!shouldHold) {
+        // 转为释放：释放倍速快进与原生控制器，保留组件状态
+        _teardown();
+      } else if (_controller == null && !_failed) {
+        // 重新持有：此前已释放则重新初始化（播放或暂停视 active 而定）
+        _init();
+      } else {
+        _resume();
+      }
+    } else if (widget.active != oldWidget.active && shouldHold) {
+      // 持有期间仅激活状态变化：失焦暂停 / 回来继续（播完的从头重播）
+      if (!widget.active) {
+        _releaseBoost();
+        _pause();
+      } else {
+        _resume();
+      }
     }
   }
 
   @override
   void dispose() {
-    _netSub?.cancel();
+    // 释放残留的倍速快进（恢复用户倍速、通知 UI 恢复），避免状态泄漏
+    _releaseBoost();
     _setPlaying(false);
     _controller?.dispose();
     super.dispose();
@@ -197,10 +244,17 @@ class _AppVideoPlayerState extends State<AppVideoPlayer> {
     final seq = ++_initSeq;
     final old = _controller;
     _controller = null;
+    _endFired = false;
     if (mounted) setState(() {});
     await old?.dispose();
 
-    final controller = VideoPlayerController.asset(widget.assetPath);
+    final factory = widget.playerFactory;
+    // 播放源支持本地资源（assets/）或远程 URL（http）。测试注入的 factory 优先。
+    final controller = factory != null
+        ? factory(widget.assetPath)
+        : (widget.assetPath.startsWith('http')
+              ? VideoPlayerController.networkUrl(Uri.parse(widget.assetPath))
+              : VideoPlayerController.asset(widget.assetPath));
     try {
       // 初始化超时兜底：资源缺失 / 无原生播放器（如测试环境）时降级为占位
       await controller.initialize().timeout(const Duration(seconds: 3));
@@ -210,9 +264,9 @@ class _AppVideoPlayerState extends State<AppVideoPlayer> {
         return;
       }
       // 自动连播关闭时单个循环；开启时靠完成回调翻页
-      await controller.setLooping(!_settings.autoAdvance.value);
+      await controller.setLooping(!widget.autoAdvance);
       await controller.setVolume(widget.muted ? 0 : 1);
-      await controller.setPlaybackSpeed(_settings.speed.value);
+      await controller.setPlaybackSpeed(_effectiveSpeed);
       controller.addListener(_onVideoUpdate);
       if (widget.active) {
         await controller.play();
@@ -245,9 +299,17 @@ class _AppVideoPlayerState extends State<AppVideoPlayer> {
   void _onVideoUpdate() {
     final controller = _controller;
     if (controller == null || !controller.value.isInitialized) return;
+    // 运行期间解码/播放错误：降级为失败占位（仅触发一次）
+    if (controller.value.hasError) {
+      _setPlaying(false);
+      if (mounted && !_failed) {
+        setState(() => _failed = true);
+      }
+      return;
+    }
     // 同步暂停态：暂停时持久显示"播放"图标
     _setPaused(!controller.value.isPlaying);
-    if (!_settings.autoAdvance.value || _endFired) return;
+    if (!widget.autoAdvance || _endFired) return;
 
     final duration = controller.value.duration;
     final position = controller.value.position;
@@ -282,6 +344,19 @@ class _AppVideoPlayerState extends State<AppVideoPlayer> {
       _setPlaying(true);
       _setPaused(false);
     }
+  }
+
+  /// 是否应持有原生控制器：激活中必须持有；失焦且开启释放开关则不持有。
+  bool get _shouldHold => widget.active || !widget.disposeWhenInactive;
+
+  /// 释放原生播放器但保留本组件状态（页面/索引仍驻留）：
+  /// 非当前业务页切走时释放解码器与屏幕常亮，恢复激活后重新初始化。
+  void _teardown() {
+    _releaseBoost();
+    _setPlaying(false);
+    _controller?.dispose();
+    _controller = null;
+    if (mounted) setState(() {});
   }
 
   /// 同步屏幕常亮：播放中保持常亮，暂停/停止时释放（允许系统自动息屏）。
@@ -319,6 +394,41 @@ class _AppVideoPlayerState extends State<AppVideoPlayer> {
 
   // ── 长按倍速快进 ─────────────────────────────────────────────
 
+  /// 当前是否处于倍速快进（任一非 none 阶段都按 2.0x 播放）
+  bool get _isBoosting => _boostPhase != _BoostPhase.none;
+
+  /// 实际应施加到播放器的倍速：倍速快进中固定 2.0，否则用用户设置倍速。
+  /// 用户设置的倍速与临时快进倍速分离，避免临时 2.0 覆盖并泄漏到下一个视频。
+  double get _effectiveSpeed => _isBoosting ? 2.0 : widget.speed;
+
+  /// 将倍速直接施加到当前播放器（不改动全局用户设置）
+  void _applySpeed(double speed) {
+    final controller = _controller;
+    if (controller != null && controller.value.isInitialized) {
+      controller.setPlaybackSpeed(speed);
+    }
+  }
+
+  /// 释放倍速快进：恢复用户倍速、通知根层恢复 UI、回到空闲态。
+  /// 在 失活 / 切源 / 销毁 / 取消 / 解锁 时统一调用，防止状态泄漏。
+  void _releaseBoost() {
+    if (_boostPhase == _BoostPhase.none) return;
+    _applySpeed(widget.speed);
+    _boostPhase = _BoostPhase.none;
+    // 通知根层恢复 UI：延后到帧末执行，避免在 didUpdateWidget / dispose
+    // 这类 build 阶段同步改动 Rx 触发 Obx 的 "setState during build"。
+    final onChanged = widget.onBoostChanged;
+    if (onChanged != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => onChanged(false));
+    }
+  }
+
+  /// 单击：切换暂停/播放 + 通知根层隐藏 UI（UI 不再用 opaque 拦截层处理）
+  void _handleTap() {
+    _togglePlayPause();
+    widget.onTap?.call();
+  }
+
   /// 按下点所在水平分区（左 30% / 中 40% / 右 30%）
   _HoldZone _zoneOf(Offset globalPos) {
     final box = context.findRenderObject() as RenderBox?;
@@ -338,10 +448,9 @@ class _AppVideoPlayerState extends State<AppVideoPlayer> {
       _boostPhase = _BoostPhase.unholding;
       HapticFeedback.lightImpact();
     } else {
-      _speedBeforeBoost = _settings.speed.value;
-      _settings.speed.value = 2.0;
+      _applySpeed(2.0);
       _boostPhase = _BoostPhase.holding;
-      Get.find<RootController>().setBoostActive(true);
+      widget.onBoostChanged?.call(true);
       HapticFeedback.lightImpact();
     }
     if (mounted) setState(() {});
@@ -392,9 +501,9 @@ class _AppVideoPlayerState extends State<AppVideoPlayer> {
         _cancelBoost();
         break;
       case _BoostPhase.unarmed:
-        // 下滑达标并松开 → 解锁，恢复原倍速与 UI
-        _settings.speed.value = _speedBeforeBoost;
-        Get.find<RootController>().setBoostActive(false);
+        // 下滑达标并松开 → 解锁，恢复用户倍速与 UI
+        _applySpeed(widget.speed);
+        widget.onBoostChanged?.call(false);
         _boostPhase = _BoostPhase.none;
         HapticFeedback.mediumImpact();
         break;
@@ -408,10 +517,10 @@ class _AppVideoPlayerState extends State<AppVideoPlayer> {
     if (mounted) setState(() {});
   }
 
-  /// 取消加速：恢复原倍速并恢复 UI
+  /// 取消加速：恢复用户倍速并恢复 UI
   void _cancelBoost() {
-    _settings.speed.value = _speedBeforeBoost;
-    Get.find<RootController>().setBoostActive(false);
+    _applySpeed(widget.speed);
+    widget.onBoostChanged?.call(false);
     _boostPhase = _BoostPhase.none;
     if (mounted) setState(() {});
   }
@@ -453,76 +562,64 @@ class _AppVideoPlayerState extends State<AppVideoPlayer> {
     }
   }
 
-  /// 倍速 / 连播设置变化时刷新播放器（由外层 Obx 驱动重建触发）
+  /// 倍速 / 连播设置变化时刷新播放器（由 didUpdateWidget 触发）
   void applySettings() {
     final controller = _controller;
     if (controller == null || !controller.value.isInitialized) return;
-    controller.setPlaybackSpeed(_settings.speed.value);
-    controller.setLooping(!_settings.autoAdvance.value);
+    controller.setPlaybackSpeed(_effectiveSpeed);
+    controller.setLooping(!widget.autoAdvance);
   }
 
   @override
   Widget build(BuildContext context) {
-    // 订阅全局播放设置：倍速/连播/画面填充变化实时应用
-    return Obx(() {
-      // 读取以建立依赖
-      _settings.speed.value;
-      _settings.autoAdvance.value;
-      final fitMode = _settings.fitMode.value;
-      // build 后应用副作用
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) applySettings();
-      });
+    // 横竖屏判断：以窗口宽高比为准（电脑端无系统屏幕方向概念）。
+    // 窗口尺寸变化（如桌面端全屏宽高互调）会触发重建，此处实时反映。
+    final size = MediaQuery.sizeOf(context);
+    final isLandscape = size.width >= size.height;
+    final controller = _controller;
+    final isHorizontalVideo =
+        controller != null &&
+        controller.value.isInitialized &&
+        controller.value.aspectRatio > 1.0;
+    // 横视频 + 当前激活页：显示全屏 / 退出全屏按钮
+    final showFullscreenButton = widget.active && isHorizontalVideo;
 
-      // 横竖屏判断：以窗口宽高比为准（电脑端无系统屏幕方向概念）。
-      // 窗口尺寸变化（如桌面端全屏宽高互调）会触发重建，此处实时反映。
-      final size = MediaQuery.sizeOf(context);
-      final isLandscape = size.width >= size.height;
-      final controller = _controller;
-      final isHorizontalVideo =
-          controller != null &&
-          controller.value.isInitialized &&
-          controller.value.aspectRatio > 1.0;
-      // 横视频 + 当前激活页：显示全屏 / 退出全屏按钮
-      final showFullscreenButton = widget.active && isHorizontalVideo;
-
-      return Stack(
-        fit: StackFit.expand,
-        children: [
-          // 单击 / 长按检测层（参与竞技场：单指垂直拖 → 外层 PageView
-          // 翻页获胜；不注册任何 Scale 手势，避免抢走翻页拖动）
-          GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: _togglePlayPause,
-            onLongPressStart: _onLongPressStart,
-            onLongPressMoveUpdate: _onLongPressMoveUpdate,
-            onLongPressEnd: _onLongPressEnd,
-            onLongPressCancel: _onLongPressCancel,
-            child: _buildPlayer(fitMode),
-          ),
-          // 全屏控制：竖屏时"全屏播放"按钮贴在视频画面正下方，
-          // 横屏时右上角显示"退出全屏"按钮。
-          // 放在手势层之外，避免点击按钮误触播放/暂停
-          ..._buildFullscreenControls(
-            show: showFullscreenButton,
-            isLandscape: isLandscape,
-            size: size,
-            controller: controller,
-          ),
-          // 长按倍速快进：底部提示（2.0 倍速快进中 + 锁定/解锁操作提示）。
-          // IgnorePointer：点击穿透到视频，不影响单击暂停/播放
-          if (_boostPhase != _BoostPhase.none)
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 220,
-              child: IgnorePointer(
-                child: Center(child: _BoostOverlay(phase: _boostPhase)),
-              ),
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        // 单击 / 长按检测层（参与竞技场：单指垂直拖 → 外层 PageView
+        // 翻页获胜；不注册任何 Scale 手势，避免抢走翻页拖动）
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: _handleTap,
+          onLongPressStart: _onLongPressStart,
+          onLongPressMoveUpdate: _onLongPressMoveUpdate,
+          onLongPressEnd: _onLongPressEnd,
+          onLongPressCancel: _onLongPressCancel,
+          child: _buildPlayer(widget.fitMode),
+        ),
+        // 全屏控制：竖屏时"全屏播放"按钮贴在视频画面正下方，
+        // 横屏时右上角显示"退出全屏"按钮。
+        // 放在手势层之外，避免点击按钮误触播放/暂停
+        ..._buildFullscreenControls(
+          show: showFullscreenButton,
+          isLandscape: isLandscape,
+          size: size,
+          controller: controller,
+        ),
+        // 长按倍速快进：底部提示（2.0 倍速快进中 + 锁定/解锁操作提示）。
+        // IgnorePointer：点击穿透到视频，不影响单击暂停/播放
+        if (_boostPhase != _BoostPhase.none)
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 220,
+            child: IgnorePointer(
+              child: Center(child: _BoostOverlay(phase: _boostPhase)),
             ),
-        ],
-      );
-    });
+          ),
+      ],
+    );
   }
 
   /// 构建全屏控制（竖屏 / 横屏两态）：
@@ -565,18 +662,23 @@ class _AppVideoPlayerState extends State<AppVideoPlayer> {
     final controller = _controller;
 
     if (_failed || controller == null) {
-      // 加载中 / 失败占位
+      // 失败 → 错误图标；激活中加载 → 转圈；失焦（已释放）→ 静态深色占位，
+      // 避免失焦播放器长期显示动画导致帧循环。
+      final Widget child;
+      if (_failed) {
+        child = const Icon(
+          Icons.videocam_off_outlined,
+          color: Colors.white38,
+          size: 40,
+        );
+      } else if (widget.active) {
+        child = const CircularProgressIndicator(color: Colors.white38);
+      } else {
+        child = const SizedBox.shrink();
+      }
       return ColoredBox(
         color: const Color(0xFF0B0E1A),
-        child: Center(
-          child: _failed
-              ? const Icon(
-                  Icons.videocam_off_outlined,
-                  color: Colors.white38,
-                  size: 40,
-                )
-              : const CircularProgressIndicator(color: Colors.white38),
-        ),
+        child: Center(child: child),
       );
     }
 

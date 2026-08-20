@@ -15,9 +15,14 @@ import '../search/search_controller.dart' as search;
 /// - 鼠标移入顶部 / 底部感应区悬停 1 秒 → 显示；
 /// - 鼠标移出（含导航栏 / 标题栏本体）超过 6 秒 → 隐藏；
 /// - 播放设置抽屉打开期间强制隐藏。
-class RootController extends GetxController with RouteAware {
+class RootController extends GetxController
+    with RouteAware, WidgetsBindingObserver, WindowListener {
   /// 当前选中的底部导航索引
   final RxInt currentIndex = 0.obs;
+
+  /// 应用是否处于前台（resumed / 窗口未最小化且聚焦）。
+  /// 进入后台 / 窗口最小化 / 失焦时暂停视频，恢复前台时继续播放。
+  final RxBool appActive = true.obs;
 
   /// 顶部标题栏 / 底部导航栏是否显示
   final RxBool uiVisible = false.obs;
@@ -59,6 +64,35 @@ class RootController extends GetxController with RouteAware {
 
   /// 二次确认的 1 秒倒计时（超时取消本次退出状态）
   Timer? _exitTimer;
+
+  @override
+  void onInit() {
+    super.onInit();
+    // 应用生命周期：移动端前后台切换；桌面端窗口最小化 / 失焦
+    WidgetsBinding.instance.addObserver(this);
+    if (AppConstants.isDesktop) {
+      windowManager.addListener(this);
+    }
+  }
+
+  // ── 应用 / 窗口生命周期 ──────────────────────────────────────
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    appActive.value = state == AppLifecycleState.resumed;
+  }
+
+  @override
+  void onWindowMinimize() => appActive.value = false;
+
+  @override
+  void onWindowRestore() => appActive.value = true;
+
+  @override
+  void onWindowFocus() => appActive.value = true;
+
+  @override
+  void onWindowBlur() => appActive.value = false;
 
   /// 切换底部导航（点击导航栏 tab，属控件操作：保持显示）
   void changeIndex(int index) {
@@ -250,6 +284,10 @@ class RootController extends GetxController with RouteAware {
 
   @override
   void onClose() {
+    WidgetsBinding.instance.removeObserver(this);
+    if (AppConstants.isDesktop) {
+      windowManager.removeListener(this);
+    }
     _hoverShowTimer?.cancel();
     _hoverHideTimer?.cancel();
     _exitTimer?.cancel();

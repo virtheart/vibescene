@@ -3,7 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
 import '../core/app_constants.dart';
-import '../core/mock_video_data.dart';
+import '../data/models.dart';
+import '../modules/root/network_controller.dart';
 import '../modules/root/playback_settings_controller.dart';
 import '../modules/root/root_controller.dart';
 import 'app_video_player.dart';
@@ -24,12 +25,17 @@ class VideoFeed extends StatefulWidget {
     required this.playlist,
     this.active = true,
     this.muted = true,
+    this.initialIndex = 0,
     this.onLongPressSettings,
-    this.onIndexChanged,
+    this.onBoostChanged,
+    this.onTap,
   });
 
-  /// assets 中的视频路径列表，按顺序纵向排列
-  final List<String> playlist;
+  /// 播放列表（[VideoItem]），按顺序纵向排列
+  final List<VideoItem> playlist;
+
+  /// 初始播放哪条（0 起；超出范围自动收敛到边界）— 供收藏夹/点赞"点哪看哪个"用
+  final int initialIndex;
 
   /// 页面是否激活（激活才播放当前页，失焦暂停）
   final bool active;
@@ -40,8 +46,11 @@ class VideoFeed extends StatefulWidget {
   /// 长按视频 0.5 秒回调（弹出播放设置抽屉）
   final VoidCallback? onLongPressSettings;
 
-  /// 当前页索引变化回调（翻页时触发，驱动外层信息联动）
-  final ValueChanged<int>? onIndexChanged;
+  /// 倍速快进状态回调（透传给播放器，供根层隐藏/恢复 UI）
+  final ValueChanged<bool>? onBoostChanged;
+
+  /// 单击视频回调（透传给播放器，供根层隐藏 UI）
+  final VoidCallback? onTap;
 
   @override
   State<VideoFeed> createState() => _VideoFeedState();
@@ -72,8 +81,10 @@ class _VideoFeedState extends State<VideoFeed> {
   @override
   void initState() {
     super.initState();
-    _currentPage = 1;
-    _pageController = PageController(initialPage: 1);
+    // 初始页 = 1 + initialIndex（收敛到合法范围）
+    final n = widget.playlist.length;
+    _currentPage = n == 0 ? 1 : 1 + widget.initialIndex.clamp(0, n - 1);
+    _pageController = PageController(initialPage: _currentPage);
   }
 
   @override
@@ -86,8 +97,6 @@ class _VideoFeedState extends State<VideoFeed> {
       _pendingAdvancePage = null;
       if (_pageController.hasClients) {
         _pageController.jumpToPage(1);
-      } else {
-        widget.onIndexChanged?.call(0);
       }
     }
     // 恢复激活：补翻被阻塞的自动连播
@@ -117,8 +126,6 @@ class _VideoFeedState extends State<VideoFeed> {
     _advancing = false;
     _pendingAdvancePage = null;
     setState(() => _currentPage = page);
-    // 对外暴露真实索引（0..length-1），供外层信息联动
-    widget.onIndexChanged?.call(page - 1);
   }
 
   /// 跳回真实页（postFrame 延迟，避免在 onPageChanged 内同步 jump 递归）
@@ -209,9 +216,21 @@ class _VideoFeedState extends State<VideoFeed> {
 
   @override
   Widget build(BuildContext context) {
-    // 空列表防御：避免数组访问越界
+    // 空列表：显示占位（暂无内容），避免整页黑屏
     if (_n == 0) {
-      return const SizedBox.shrink();
+      return const ColoredBox(
+        color: Color(0xFF0B0E1A),
+        child: Center(
+          child: Text(
+            '暂无内容',
+            style: TextStyle(
+              color: Colors.white54,
+              fontSize: 15,
+              decoration: TextDecoration.none,
+            ),
+          ),
+        ),
+      );
     }
     return ScrollConfiguration(
       behavior: const _FeedScrollBehavior(),
@@ -223,7 +242,7 @@ class _VideoFeedState extends State<VideoFeed> {
         itemCount: _n + 2,
         onPageChanged: _onPageChanged,
         itemBuilder: (context, page) {
-          final assetPath = widget.playlist[_realIndex(page)];
+          final item = widget.playlist[_realIndex(page)];
           // 每页包一层 Listener 接管滚轮：位于 Viewport 内、比 Scrollable 更深，
           // 通过 PointerSignalResolver 抢占滚轮处理权，避免原生滚轮与自定义翻页
           // 双重触发；同时保留默认 PageScrollPhysics 使手指/鼠标拖拽正常翻页。
@@ -232,11 +251,16 @@ class _VideoFeedState extends State<VideoFeed> {
             child: _FeedPage(
               // key 用虚拟页索引：每页唯一，保证 PageView 复用语义正确
               key: ValueKey('$page'),
-              assetPath: assetPath,
+              item: item,
               playlist: widget.playlist,
               active: widget.active && page == _currentPage,
+              // 整个信息流失活（切走业务页）时释放原生播放器，只保留索引；
+              // 信息流内部翻页（相邻页预加载）保持控制器以实现滑到即播。
+              disposeWhenInactive: !widget.active,
               muted: widget.muted,
               onLongPressSettings: widget.onLongPressSettings,
+              onBoostChanged: widget.onBoostChanged,
+              onTap: widget.onTap,
               onFinished: () => _onItemFinished(page),
             ),
           );
@@ -262,36 +286,54 @@ class _FeedScrollBehavior extends MaterialScrollBehavior {
 class _FeedPage extends StatelessWidget {
   const _FeedPage({
     super.key,
-    required this.assetPath,
+    required this.item,
     required this.playlist,
     required this.active,
     required this.muted,
+    this.disposeWhenInactive = false,
     this.onLongPressSettings,
+    this.onBoostChanged,
+    this.onTap,
     this.onFinished,
   });
 
-  final String assetPath;
-  final List<String> playlist;
+  final VideoItem item;
+  final List<VideoItem> playlist;
   final bool active;
   final bool muted;
+  final bool disposeWhenInactive;
   final VoidCallback? onLongPressSettings;
+  final ValueChanged<bool>? onBoostChanged;
+  final VoidCallback? onTap;
   final VoidCallback? onFinished;
 
   @override
   Widget build(BuildContext context) {
-    // 导航栏实时显隐状态：用于让覆盖层在两种模式下表现一致、平滑避让。
-    // find 放在 build 顶层，Obx 内层只读取 .value，避免每次重建重复查找。
+    // 导航栏实时显隐 / 播放设置 / 网络信号：find 放在 build 顶层，
+    // Obx 内层只读取 .value，避免每次重建重复查找。
     final settings = Get.find<PlaybackSettingsController>();
     final root = Get.find<RootController>();
+    final network = Get.find<NetworkController>();
     return Stack(
       children: [
+        // 播放设置 / 网络信号由外层 Obx 订阅，变化时重建 AppVideoPlayer，
+        // 播放器自身不再直接 Get.find 任何全局控制器（可独立复用）。
         Positioned.fill(
-          child: AppVideoPlayer(
-            assetPath: assetPath,
-            active: active,
-            muted: muted,
-            onLongPressSettings: onLongPressSettings,
-            onFinished: onFinished,
+          child: Obx(
+            () => AppVideoPlayer(
+              assetPath: item.source,
+              active: active,
+              muted: muted,
+              disposeWhenInactive: disposeWhenInactive,
+              speed: settings.speed.value,
+              autoAdvance: settings.autoAdvance.value,
+              fitMode: settings.fitMode.value,
+              retryTick: network.reconnectTick.value,
+              onLongPressSettings: onLongPressSettings,
+              onBoostChanged: onBoostChanged,
+              onTap: onTap,
+              onFinished: onFinished,
+            ),
           ),
         ),
         // 底部覆盖层：左信息栏（占满剩余）+ 右操作栏（图标宽度）。
@@ -319,8 +361,8 @@ class _FeedPage extends StatelessWidget {
             right: 12,
             bottom: bottom,
             child: VideoOverlayLayer(
-              meta: MockVideoData.forAsset(assetPath),
-              playlistMetas: MockVideoData.metas(playlist),
+              item: item,
+              playlist: playlist,
             ),
           );
         }),

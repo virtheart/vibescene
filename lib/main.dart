@@ -1,12 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'app/core/app_constants.dart';
 import 'app/core/app_route_observer.dart';
 import 'app/core/system_ui.dart';
 import 'app/core/theme/app_colors.dart';
+import 'app/modules/auth/auth_controller.dart';
+import 'app/modules/root/root_binding.dart';
 import 'app/routes/app_pages.dart';
 
 void main() async {
@@ -23,6 +26,10 @@ void main() async {
 
   // 初始化液态玻璃渲染器（预热 Shader，避免首屏闪烁）
   await LiquidGlassWidgets.initialize();
+
+  // 启动前恢复登录 token，决定初始页（登录页 / 主界面）
+  final prefs = await SharedPreferences.getInstance();
+  TokenCache.token = prefs.getString(AppConstants.authTokenKey) ?? '';
 
   runApp(LiquidGlassWidgets.wrap(child: const MyApp()));
 }
@@ -73,6 +80,8 @@ class MyApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       initialRoute: AppPages.initial,
       getPages: AppPages.routes,
+      // 全局基础设施（网络层 / 登录态 / 页面控制器）在 app 启动时注册
+      initialBinding: RootBinding(),
       // 路由观察者：根页面据此感知被二级页面（如登录页）覆盖 → 暂停视频
       navigatorObservers: [appRouteObserver],
       theme: ThemeData(

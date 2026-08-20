@@ -1,22 +1,83 @@
 import 'package:get/get.dart';
 
-import '../../core/app_assets.dart';
+import '../../data/models.dart';
+import '../../data/video_repository.dart';
 
-/// Theater 页面控制器：管理顶部 Tab（真人剧 / 漫剧）与当前视频索引。
+/// 短剧页面控制器：顶部 Tab（电报 / Ai视频）对应分类 type_id（3/4），
+/// 每个 Tab 拉取该分类的随机推荐视频。
 class TheaterController extends GetxController {
-  /// 顶部 Tab 索引：0 = 真人剧，1 = 漫剧
+  TheaterController({VideoRepository? repository})
+      : _repository = repository ?? Get.find<VideoRepository>();
+
+  final VideoRepository _repository;
+
+  /// 预设 Tab：电报(3)、Ai视频(4)
+  static const tabsConfig = [
+    {'label': '电报', 'typeId': 3},
+    {'label': 'Ai视频', 'typeId': 4},
+  ];
+
+  /// 顶部 Tab 索引（默认第一个：电报）
   final RxInt tabIndex = 0.obs;
 
-  /// 当前播放视频索引（由 AppVideoPlayer 回调更新）
-  final RxInt videoIndex = 0.obs;
+  /// 渲染用的 Tab 集合（初值为全部预设，避免 Tab 栏为空；随后按分类接口收敛）
+  final Rx<List<Map<String, dynamic>>> tabs = Rx<List<Map<String, dynamic>>>(
+    List<Map<String, dynamic>>.from(tabsConfig),
+  );
 
-  /// 当前 Tab 对应的播放列表
-  List<String> get playlist =>
-      tabIndex.value == 0 ? AppAssets.theaterLiveVideos : AppAssets.theaterAnimeVideos;
+  /// 当前 Tab 播放列表
+  final Rx<List<VideoItem>> _current = Rx<List<VideoItem>>(<VideoItem>[]);
+
+  /// 当前 Tab 对应的播放列表（供 VideoFeed 绑定）
+  List<VideoItem> get playlist => _current.value;
+
+  /// 按 type_id 缓存的播放列表
+  final Map<int, List<VideoItem>> _cache = {};
+
+  bool _initialized = false;
+
+  @override
+  void onInit() {
+    super.onInit();
+    _init();
+  }
+
+  Future<void> _init() async {
+    if (_initialized) return;
+    _initialized = true;
+    try {
+      final cats = await _repository.categories();
+      final ids = {for (final c in cats) c.id};
+      final kept = tabsConfig.where((t) => ids.contains(t['typeId'] as int));
+      tabs.value = (kept.isEmpty ? tabsConfig : kept).toList();
+    } catch (_) {
+      tabs.value = List<Map<String, dynamic>>.from(tabsConfig);
+    }
+    if (tabs.value.isNotEmpty) {
+      await loadVideos(tabs.value.first['typeId'] as int);
+    }
+  }
 
   /// 切换顶部 Tab
-  void changeTab(int index) {
+  Future<void> changeTab(int index) async {
     tabIndex.value = index;
-    videoIndex.value = 0;
+    if (index < tabs.value.length) {
+      await loadVideos(tabs.value[index]['typeId'] as int);
+    }
+  }
+
+  /// 加载指定分类的随机视频（已缓存则直接用）
+  Future<void> loadVideos(int typeId) async {
+    if (_cache.containsKey(typeId)) {
+      _current.value = _cache[typeId]!;
+      return;
+    }
+    try {
+      final items = await _repository.videosByType(typeId);
+      _cache[typeId] = items;
+      _current.value = items;
+    } catch (_) {
+      _current.value = <VideoItem>[];
+    }
   }
 }

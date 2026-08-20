@@ -1,9 +1,12 @@
 // 验证首页顶部 GlassTabBar 点击是否真实触发 onTabSelected（驱动 tabIndex 变化），
-// 且切换 Tab 时播放列表内容确实随之改变（确保“切换”在内容层面可见）。
+// 且分类加载后 Tab 内容正常展示（离线用 MockVideoRepository 本地视频）。
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
 
+import 'package:vibescene/app/data/video_repository.dart';
+import 'package:vibescene/app/modules/auth/auth_controller.dart';
 import 'package:vibescene/app/modules/home/home_controller.dart';
 import 'package:vibescene/main.dart';
 
@@ -12,6 +15,18 @@ import 'fake_video_player_platform.dart';
 void main() {
   setUpAll(() {
     VideoPlayerPlatform.instance = FakeVideoPlayerPlatform();
+  });
+
+  setUp(() {
+    Get.reset();
+    // 模拟已登录并注入本地视频替身，脱离网络也能构建信息流
+    TokenCache.token = 'test-token';
+    SharedPreferences.setMockInitialValues({});
+    Get.put<VideoRepository>(MockVideoRepository());
+  });
+
+  tearDown(() {
+    TokenCache.token = '';
   });
 
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -23,32 +38,16 @@ void main() {
     await tester.pumpAndSettle();
 
     final HomeController home = Get.find<HomeController>();
-    // 默认推荐（index 2）
-    expect(home.tabIndex.value, 2);
+    // 默认第一个 Tab：抖音
+    expect(home.tabIndex.value, 0);
 
-    // 点“关注”（index 0）
-    final finder = find.text('关注');
-    expect(finder, findsOneWidget, reason: '应找到“关注”Tab');
+    // 点“自下载”（index 1，GlassTab 文字可能渲染多份，取首个）
+    final finder = find.text('自下载').first;
+    expect(finder, findsWidgets, reason: '应找到“自下载”Tab');
     await tester.tap(finder);
     await tester.pumpAndSettle();
 
-    // 期望 tabIndex 变为 0
-    expect(home.tabIndex.value, 0, reason: '点击“关注”后 tabIndex 应变为 0');
-  });
-
-  testWidgets('三个 Tab 的播放列表内容应当互不相同（切换有可见内容变化）', (WidgetTester tester) async {
-    final home = HomeController();
-    // 不依赖 Get 树，仅验证 getter 逻辑
-    home.tabIndex.value = 2;
-    final recommend = List<String>.of(home.tabPlaylist);
-    home.tabIndex.value = 0;
-    final follow = List<String>.of(home.tabPlaylist);
-    home.tabIndex.value = 1;
-    final nearby = List<String>.of(home.tabPlaylist);
-
-    expect(recommend, isNotEmpty);
-    expect(follow, isNot(equals(recommend)), reason: '“关注”应与“推荐”顺序不同');
-    expect(nearby, isNot(equals(recommend)), reason: '“同城”应与“推荐”顺序不同');
-    expect(nearby, isNot(equals(follow)), reason: '“同城”应与“关注”顺序不同');
+    // 期望 tabIndex 变为 1
+    expect(home.tabIndex.value, 1, reason: '点击“自下载”后 tabIndex 应变为 1');
   });
 }

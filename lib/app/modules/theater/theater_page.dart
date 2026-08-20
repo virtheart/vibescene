@@ -44,7 +44,10 @@ class TheaterPage extends GetView<TheaterController> {
                 muted: false,
                 // 长按视频 0.5 秒弹出播放设置抽屉
                 onLongPressSettings: Get.find<RootController>().openDrawer,
-                onIndexChanged: (i) => controller.videoIndex.value = i,
+                // 倍速快进状态 → 根层隐藏/恢复 UI；单击 → 隐藏 UI
+                onBoostChanged: (b) =>
+                    Get.find<RootController>().setBoostActive(b),
+                onTap: Get.find<RootController>().hideUiImmediately,
               ),
             ),
           ),
@@ -60,9 +63,10 @@ class TheaterPage extends GetView<TheaterController> {
                     maxWidth: MediaQuery.of(context).size.width * 0.5,
                   ),
                   child: GlassTabBar.inline(
-                    tabs: const [
-                      GlassTab(label: '真人剧'),
-                      GlassTab(label: '漫剧'),
+                    // Tab 集合由分类接口驱动（电报/Ai视频）
+                    tabs: [
+                      for (final t in controller.tabs.value)
+                        GlassTab(label: t['label'] as String),
                     ],
                     selectedIndex: controller.tabIndex.value,
                     onTabSelected: controller.changeTab,

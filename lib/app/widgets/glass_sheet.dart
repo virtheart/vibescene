@@ -55,13 +55,14 @@ class GlassSheet extends StatelessWidget {
   }
 }
 
-/// 弹出玻璃底部弹层（透明背景、透明遮罩，点击外部关闭）
-Future<void> showGlassBottomSheet(
+/// 弹出玻璃底部弹层（透明背景、透明遮罩，点击外部关闭）。
+/// 泛型 [T] 返回弹层结果：内部通过 `Navigator.pop(ctx, value)` 返回。
+Future<T?> showGlassBottomSheet<T>(
   BuildContext context, {
   required Widget child,
   double maxHeightFactor = 0.72,
 }) {
-  return showModalBottomSheet(
+  return showModalBottomSheet<T>(
     context: context,
     backgroundColor: Colors.transparent,
     barrierColor: Colors.transparent,

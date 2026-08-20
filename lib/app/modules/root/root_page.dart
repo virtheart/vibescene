@@ -80,31 +80,25 @@ class _RootPageState extends State<RootPage> {
                 final searching = controller.searchFocused.value;
                 // 被二级页面（登录页等）覆盖时暂停视频
                 final covered = controller.covered.value;
+                // 应用进入后台 / 窗口最小化 / 失焦时暂停视频
+                final appActive = controller.appActive.value;
                 return IndexedStack(
                   index: index,
                   children: [
-                    // active：当前 tab 且无搜索覆盖、未被二级页面覆盖时才播放
-                    HomePage(active: index == 0 && !searching && !covered),
-                    TheaterPage(active: index == 1 && !searching && !covered),
+                    // active：当前 tab、无搜索覆盖、未被二级页面覆盖、应用前台才播放
+                    HomePage(
+                      active: index == 0 && !searching && !covered && appActive,
+                    ),
+                    TheaterPage(
+                      active: index == 1 && !searching && !covered && appActive,
+                    ),
                     const ProfilePage(),
                   ],
                 );
               }),
             ),
-            // UI 立即隐藏层：UI（标题栏/导航栏）显示期间拦截全屏点击，
-            // 点击任意处立刻隐藏 UI 且不透传（视频单击暂停/播放不受影响：
-            // UI 隐藏时本层 IgnorePointer，事件直达视频）。
-            // 层级位于主页面之上、搜索页/抽屉之下，互不干扰，便于后续扩展。
-            Positioned.fill(
-              child: Obx(
-                () => controller.uiVisible.value
-                    ? GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: controller.hideUiImmediately,
-                      )
-                    : const SizedBox.shrink(),
-              ),
-            ),
+            // （已移除全屏 opaque 拦截层）UI 显隐不再拦截视频手势与顶部控件；
+            // 单击视频时由 AppVideoPlayer 经 onTap 回调通知隐藏 UI。
             // 搜索页覆盖层（聚焦后覆盖主内容，主内容不销毁仅暂停）
             Positioned.fill(
               child: Obx(
