@@ -272,7 +272,8 @@ class _AppVideoPlayerState extends State<AppVideoPlayer> {
               : VideoPlayerController.asset(widget.assetPath));
     try {
       // 初始化超时兜底：资源缺失 / 无原生播放器（如测试环境）时降级为占位
-      await controller.initialize().timeout(const Duration(seconds: 3));
+      // 大文件/网络延迟可能需要更长时间，给 30 秒超时
+      await controller.initialize().timeout(const Duration(seconds: 30));
       // 竞态守卫：等待期间已切页 / 组件已卸载 → 丢弃本次结果
       if (seq != _initSeq || !mounted) {
         await controller.dispose();
@@ -303,8 +304,10 @@ class _AppVideoPlayerState extends State<AppVideoPlayer> {
       } else {
         await controller.dispose();
       }
-    } catch (_) {
+    } catch (e) {
       // 资源缺失或测试环境无原生播放器时降级为占位
+      debugPrint('[AppVideoPlayer] Failed to init: $e');
+      debugPrint('[AppVideoPlayer] URL: ${widget.assetPath}');
       await controller.dispose();
       if (mounted && seq == _initSeq) setState(() => _failed = true);
     }
@@ -316,6 +319,8 @@ class _AppVideoPlayerState extends State<AppVideoPlayer> {
     if (controller == null || !controller.value.isInitialized) return;
     // 运行期间解码/播放错误：降级为失败占位（仅触发一次）
     if (controller.value.hasError) {
+      debugPrint('[AppVideoPlayer] Playback error: ${controller.value.errorDescription}');
+      debugPrint('[AppVideoPlayer] URL: ${widget.assetPath}');
       _setPlaying(false);
       if (mounted && !_failed) {
         setState(() => _failed = true);
