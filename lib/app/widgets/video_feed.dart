@@ -29,6 +29,7 @@ class VideoFeed extends StatefulWidget {
     this.onLongPressSettings,
     this.onBoostChanged,
     this.onTap,
+    this.onLoadMore,
   });
 
   /// 播放列表（[VideoItem]），按顺序纵向排列
@@ -52,6 +53,9 @@ class VideoFeed extends StatefulWidget {
   /// 单击视频回调（透传给播放器，供根层隐藏 UI）
   final VoidCallback? onTap;
 
+  /// 播放到最后几个时触发加载更多
+  final VoidCallback? onLoadMore;
+
   @override
   State<VideoFeed> createState() => _VideoFeedState();
 }
@@ -59,7 +63,7 @@ class VideoFeed extends StatefulWidget {
 class _VideoFeedState extends State<VideoFeed> {
   late final PageController _pageController;
 
-  /// 当前 PageView 页索引：1..n 为真实页，0 与 n+1 为循环补页
+  /// 当前页索引：1..n 为真实页，0 与 n+1 为循环补页
   int _currentPage = 1;
 
   /// 防止"播放完成"重复触发翻页（动画结束 / 页面切换时复位）
@@ -71,6 +75,9 @@ class _VideoFeedState extends State<VideoFeed> {
 
   /// 上次滚轮翻页时间：节流用，0.65 秒内的连续滚动只算一次
   DateTime? _lastWheelAt;
+
+  /// 上次触发加载更多时的列表长度（用于判断是否已加载新数据）
+  int _lastLoadMoreLength = 0;
 
   /// 真实视频数量
   int get _n => widget.playlist.length;
@@ -90,13 +97,21 @@ class _VideoFeedState extends State<VideoFeed> {
   @override
   void didUpdateWidget(covariant VideoFeed oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // 播放列表变化（如 Theater 切换 真人剧/漫剧）：回到第一集
+    // 播放列表变化：只在列表完全替换时回到第一集（如切换 Tab），
+    // 如果只是追加数据（loadMore），则保持当前播放位置不变。
     if (widget.playlist != oldWidget.playlist) {
-      _currentPage = 1;
-      _advancing = false;
-      _pendingAdvancePage = null;
-      if (_pageController.hasClients) {
-        _pageController.jumpToPage(1);
+      // 判断是否只是追加：旧列表是新列表的前缀
+      final isAppend = widget.playlist.length > oldWidget.playlist.length &&
+          widget.playlist.sublist(0, oldWidget.playlist.length) ==
+              oldWidget.playlist;
+      if (!isAppend) {
+        _currentPage = 1;
+        _advancing = false;
+        _pendingAdvancePage = null;
+        _lastLoadMoreLength = 0;
+        if (_pageController.hasClients) {
+          _pageController.jumpToPage(1);
+        }
       }
     }
     // 恢复激活：补翻被阻塞的自动连播
@@ -126,6 +141,20 @@ class _VideoFeedState extends State<VideoFeed> {
     _advancing = false;
     _pendingAdvancePage = null;
     setState(() => _currentPage = page);
+
+    // 滑动到接近末尾时，触发加载更多
+    // 使用 _lastLoadMoreLength 判断，避免 loadMore 追加数据后条件变化导致无法触发
+    final realIdx = _realIndex(page);
+    if (_lastLoadMoreLength > 0 &&
+        realIdx >= _lastLoadMoreLength - 3 &&
+        widget.onLoadMore != null) {
+      _lastLoadMoreLength = n;
+      widget.onLoadMore!();
+    } else if (_lastLoadMoreLength == 0 && realIdx >= n - 3 && widget.onLoadMore != null) {
+      // 首次加载
+      _lastLoadMoreLength = n;
+      widget.onLoadMore!();
+    }
   }
 
   /// 跳回真实页（postFrame 延迟，避免在 onPageChanged 内同步 jump 递归）
@@ -141,6 +170,18 @@ class _VideoFeedState extends State<VideoFeed> {
   void _onItemFinished(int page) {
     if (_advancing || page != _currentPage) return;
     if (_n <= 0) return;
+    // 播放到最后几个时，触发加载更多
+    final realIdx = _realIndex(page);
+    if (_lastLoadMoreLength > 0 &&
+        realIdx >= _lastLoadMoreLength - 3 &&
+        widget.onLoadMore != null) {
+      _lastLoadMoreLength = _n;
+      widget.onLoadMore!();
+    } else if (_lastLoadMoreLength == 0 && realIdx >= _n - 3 && widget.onLoadMore != null) {
+      // 首次加载
+      _lastLoadMoreLength = _n;
+      widget.onLoadMore!();
+    }
     // 页面失活（离开页面 / 搜索覆盖）：翻页被阻塞，记下待翻
     if (!widget.active) {
       _pendingAdvancePage = page;

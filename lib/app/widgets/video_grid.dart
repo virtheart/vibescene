@@ -8,10 +8,16 @@ import '../data/models.dart';
 /// 通用的两列视频宫格：展示封面缩略图 + 一行文案。
 /// 封面优先加载网络图，加载失败 / 无封面时用渐变占位。
 class VideoGrid extends StatelessWidget {
-  const VideoGrid({super.key, required this.items, this.onTap});
+  const VideoGrid({
+    super.key,
+    required this.items,
+    this.onTap,
+    this.onLoadMore,
+  });
 
   final List<VideoItem> items;
   final ValueChanged<int>? onTap;
+  final VoidCallback? onLoadMore;
 
   @override
   Widget build(BuildContext context) {
@@ -27,78 +33,89 @@ class VideoGrid extends StatelessWidget {
         ),
       );
     }
-    return GridView.builder(
-      padding: const EdgeInsets.fromLTRB(14, 8, 14, 24),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 2,
-        mainAxisSpacing: 12,
-        crossAxisSpacing: 12,
-        childAspectRatio: 0.72,
-      ),
-      itemCount: items.length,
-      itemBuilder: (context, index) {
-        final item = items[index];
-        final palette = MockVideoData.paletteFor(index);
-        return GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () => onTap?.call(index),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // 封面
-              Expanded(
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(14),
-                  child: Container(
-                    width: double.infinity,
-                    color: palette.first.withValues(alpha: 0.18),
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        _cover(item, palette),
-                        Container(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              colors: [
-                                Colors.transparent,
-                                Colors.black.withValues(alpha: 0.35),
-                              ],
+    return NotificationListener<ScrollNotification>(
+      onNotification: (notification) {
+        // 滚动到底部附近时触发加载更多
+        if (notification is ScrollUpdateNotification &&
+            notification.metrics.pixels >=
+                notification.metrics.maxScrollExtent - 200) {
+          onLoadMore?.call();
+        }
+        return false;
+      },
+      child: GridView.builder(
+        padding: const EdgeInsets.fromLTRB(14, 8, 14, 24),
+        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: 2,
+          mainAxisSpacing: 12,
+          crossAxisSpacing: 12,
+          childAspectRatio: 0.72,
+        ),
+        itemCount: items.length,
+        itemBuilder: (context, index) {
+          final item = items[index];
+          final palette = MockVideoData.paletteFor(index);
+          return GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => onTap?.call(index),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // 封面
+                Expanded(
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(14),
+                    child: Container(
+                      width: double.infinity,
+                      color: palette.first.withValues(alpha: 0.18),
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          _cover(item, palette),
+                          Container(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                colors: [
+                                  Colors.transparent,
+                                  Colors.black.withValues(alpha: 0.35),
+                                ],
+                              ),
                             ),
                           ),
-                        ),
-                        // 底部右下角播放角标
-                        const Positioned(
-                          right: 8,
-                          bottom: 8,
-                          child: Icon(
-                            Icons.play_circle_outline,
-                            color: Colors.white70,
-                            size: 22,
+                          // 底部右下角播放角标
+                          const Positioned(
+                            right: 8,
+                            bottom: 8,
+                            child: Icon(
+                              Icons.play_circle_outline,
+                              color: Colors.white70,
+                              size: 22,
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
-              ),
-              const SizedBox(height: 6),
-              // 文案：一行省略
-              Text(
-                item.meta.caption,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 12,
-                  color: Colors.black87,
-                  decoration: TextDecoration.none,
+                const SizedBox(height: 6),
+                // 文案：一行省略
+                Text(
+                  item.meta.caption,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: Colors.black87,
+                    decoration: TextDecoration.none,
+                  ),
                 ),
-              ),
-            ],
-          ),
-        );
-      },
+              ],
+            ),
+          );
+        },
+      ),
     );
   }
 

@@ -539,6 +539,8 @@ class _AppVideoPlayerState extends State<AppVideoPlayer> {
       if (controller != null && controller.value.isInitialized) {
         _seekStartPosition = controller.value.position;
         _seekTarget = controller.value.position;
+        // 进入seek模式时暂停播放
+        controller.pause();
       }
       HapticFeedback.mediumImpact();
       if (mounted) setState(() {});
@@ -549,17 +551,16 @@ class _AppVideoPlayerState extends State<AppVideoPlayer> {
       final controller = _controller;
       if (controller != null && controller.value.isInitialized) {
         final duration = controller.value.duration;
-        // 水平位移转换为时间位移：1像素 ≈ 20ms
-        final offsetMs = (details.offsetFromOrigin.dx * 20).round();
+        // 根据视频时长动态调整灵敏度：视频越长，每像素对应的时间越长
+        final msPerPixel = (duration.inSeconds * 50 / 60).clamp(50.0, 2000.0);
+        final offsetMs = (details.offsetFromOrigin.dx * msPerPixel).round();
         var newPosition = _seekStartPosition! + Duration(milliseconds: offsetMs);
         // 限制在有效范围内
         if (newPosition < Duration.zero) newPosition = Duration.zero;
         if (newPosition > duration) newPosition = duration;
         _seekTarget = newPosition;
-        // 暂停播放，显示 seek 位置
-        controller.pause();
+        // 立即跳转到目标位置（seekTo会刷新画面）
         controller.seekTo(newPosition);
-        if (mounted) setState(() {});
       }
     }
   }

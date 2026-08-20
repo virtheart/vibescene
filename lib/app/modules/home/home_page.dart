@@ -45,6 +45,10 @@ class HomePage extends GetView<HomeController> {
                 return VideoGrid(
                   items: controller.tabPlaylist,
                   onTap: (index) => _playVideo(context, index),
+                  onLoadMore: () {
+                    final typeId = controller.tabs.value[controller.tabIndex.value]['typeId'] as int;
+                    controller.loadMore(typeId);
+                  },
                 );
               }
               // 视频流：纵向翻页
@@ -57,6 +61,10 @@ class HomePage extends GetView<HomeController> {
                 onBoostChanged: (b) =>
                     Get.find<RootController>().setBoostActive(b),
                 onTap: Get.find<RootController>().hideUiImmediately,
+                onLoadMore: () {
+                  final typeId = controller.tabs.value[controller.tabIndex.value]['typeId'] as int;
+                  controller.loadMore(typeId);
+                },
               );
             }),
           ),

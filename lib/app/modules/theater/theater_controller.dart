@@ -37,6 +37,12 @@ class TheaterController extends GetxController {
   /// 按 type_id 缓存的播放列表
   final Map<int, List<VideoItem>> _cache = {};
 
+  /// 按 type_id 缓存的当前页码（分页加载用）
+  final Map<int, int> _pageCache = {};
+
+  /// 是否正在加载更多（防止重复请求）
+  bool _isLoadingMore = false;
+
   bool _initialized = false;
 
   @override
@@ -87,9 +93,35 @@ class TheaterController extends GetxController {
     try {
       final items = await _repository.videosByType(typeId);
       _cache[typeId] = items;
+      _pageCache[typeId] = 1;
       _current.value = items;
     } catch (_) {
       _current.value = <VideoItem>[];
+    }
+  }
+
+  /// 加载下一页视频（播放到最后几个时调用）
+  /// 返回是否还有更多数据
+  Future<bool> loadMore(int typeId) async {
+    if (_isLoadingMore) return false;
+    _isLoadingMore = true;
+    try {
+      final nextPage = (_pageCache[typeId] ?? 1) + 1;
+      final newItems = await _repository.videosByType(typeId, page: nextPage);
+      if (newItems.isEmpty) {
+        _isLoadingMore = false;
+        return false;
+      }
+      _pageCache[typeId] = nextPage;
+      // 追加到缓存和当前列表
+      final existing = _cache[typeId] ?? [];
+      _cache[typeId] = [...existing, ...newItems];
+      _current.value = _cache[typeId]!;
+      _isLoadingMore = false;
+      return true;
+    } catch (_) {
+      _isLoadingMore = false;
+      return false;
     }
   }
 }
