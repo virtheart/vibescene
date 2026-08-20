@@ -38,33 +38,38 @@ class VideoFeedPage extends StatelessWidget {
               onTap: root.hideUiImmediately,
             ),
           ),
-          // 顶部返回按钮 + 标题
-          SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.only(left: 12, top: 8, right: 12),
-              child: Row(
-                children: [
-                  _BackButton(onTap: () => Get.back()),
-                  if (title.isNotEmpty) ...[
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 16,
-                          fontWeight: FontWeight.w600,
-                          decoration: TextDecoration.none,
-                          shadows: [
-                            Shadow(color: Colors.black54, blurRadius: 6),
-                          ],
+          // 顶部返回按钮 + 标题（用 Positioned 包裹，避免非定位子项导致 Stack 收缩）
+          Positioned(
+            left: 0,
+            right: 0,
+            top: 0,
+            child: SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.only(left: 12, top: 8, right: 12),
+                child: Row(
+                  children: [
+                    _BackButton(onTap: () => Get.back()),
+                    if (title.isNotEmpty) ...[
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w600,
+                            decoration: TextDecoration.none,
+                            shadows: [
+                              Shadow(color: Colors.black54, blurRadius: 6),
+                            ],
+                          ),
                         ),
                       ),
-                    ),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
           ),

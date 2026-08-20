@@ -65,43 +65,51 @@ class HomePage extends GetView<HomeController> {
             top: chromeCenter - 20,
             left: 12,
             child: Obx(
-              () => GlassTabBar.inline(
-                // Tab 集合由分类接口驱动（抖音/自下载/风景/录屏）
-                tabs: [
-                  for (final t in controller.tabs.value)
-                    GlassTab(label: t['label'] as String),
-                ],
-                selectedIndex: controller.tabIndex.value,
-                onTabSelected: controller.changeTab,
-                barHeight: 40,
-                labelFontSize: 13,
-                iconLabelSpacing: 0,
-                // 选中态：选中标签用品牌主色（戏浪蓝）、未选中半透明白，
-                // 与底部导航栏保持一致；选中指示条用中性灰玻璃胶囊
-                // （与底部导航栏 showIndicator 同款），而非独立蓝色背景。
-                selectedLabelColor: AppColors.primary,
-                unselectedLabelColor:
-                    Colors.white.withValues(alpha: 0.85),
-                textStyle: const TextStyle(
-                  decoration: TextDecoration.none,
-                  fontSize: 13,
-                  color: Colors.white,
-                ),
-                indicatorColor: Colors.black.withValues(alpha: 0.15),
-                // 液态玻璃质感：与底部导航栏同款参数
-                settings: const LiquidGlassSettings(
-                  glassColor: Color.fromRGBO(255, 255, 255, 0.08),
-                  thickness: 30,
-                  blur: 3,
-                  chromaticAberration: 0.01,
-                  lightAngle: GlassDefaults.lightAngle,
-                  lightIntensity: 0.5,
-                  ambientStrength: 0,
-                  refractiveIndex: 1.2,
-                  saturation: 1.2,
-                  specularSharpness: GlassSpecularSharpness.medium,
-                ),
-              ),
+              () {
+                final tabList = controller.tabs.value;
+                final selected = controller.tabIndex.value.clamp(
+                  0,
+                  tabList.isEmpty ? 0 : tabList.length - 1,
+                );
+                return ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: MediaQuery.of(context).size.width - 120,
+                  ),
+                  child: GlassTabBar.inline(
+                    // Tab 集合由分类接口驱动（抖音/自下载/风景/录屏）
+                    tabs: [
+                      for (final t in tabList)
+                        GlassTab(label: t['label'] as String),
+                    ],
+                    selectedIndex: selected,
+                    onTabSelected: controller.changeTab,
+                    barHeight: 40,
+                    labelFontSize: 13,
+                    iconLabelSpacing: 0,
+                    selectedLabelColor: AppColors.primary,
+                    unselectedLabelColor:
+                        Colors.white.withValues(alpha: 0.85),
+                    textStyle: const TextStyle(
+                      decoration: TextDecoration.none,
+                      fontSize: 13,
+                      color: Colors.white,
+                    ),
+                    indicatorColor: Colors.black.withValues(alpha: 0.15),
+                    settings: const LiquidGlassSettings(
+                      glassColor: Color.fromRGBO(255, 255, 255, 0.08),
+                      thickness: 30,
+                      blur: 3,
+                      chromaticAberration: 0.01,
+                      lightAngle: GlassDefaults.lightAngle,
+                      lightIntensity: 0.5,
+                      ambientStrength: 0,
+                      refractiveIndex: 1.2,
+                      saturation: 1.2,
+                      specularSharpness: GlassSpecularSharpness.medium,
+                    ),
+                  ),
+                );
+              },
             ),
           ),
           // 右上角：Grid/列表视图切换按钮

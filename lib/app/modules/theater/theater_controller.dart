@@ -56,8 +56,12 @@ class TheaterController extends GetxController {
     } catch (_) {
       tabs.value = List<Map<String, dynamic>>.from(tabsConfig);
     }
+    // 校正 tabIndex，防止超出 tabs 范围
+    if (tabIndex.value >= tabs.value.length) {
+      tabIndex.value = 0;
+    }
     if (tabs.value.isNotEmpty) {
-      await loadVideos(tabs.value.first['typeId'] as int);
+      await loadVideos(tabs.value[tabIndex.value]['typeId'] as int);
     }
   }
 

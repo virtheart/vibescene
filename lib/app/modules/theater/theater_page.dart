@@ -67,25 +67,27 @@ class TheaterPage extends GetView<TheaterController> {
             left: 0,
             right: 0,
             child: Center(
-              child: Obx(
-                () => ConstrainedBox(
+              child: Obx(() {
+                final tabList = controller.tabs.value;
+                final selected = controller.tabIndex.value.clamp(
+                  0,
+                  tabList.isEmpty ? 0 : tabList.length - 1,
+                );
+                return ConstrainedBox(
                   constraints: BoxConstraints(
                     maxWidth: MediaQuery.of(context).size.width * 0.5,
                   ),
                   child: GlassTabBar.inline(
                     // Tab 集合由分类接口驱动（电报/Ai视频）
                     tabs: [
-                      for (final t in controller.tabs.value)
+                      for (final t in tabList)
                         GlassTab(label: t['label'] as String),
                     ],
-                    selectedIndex: controller.tabIndex.value,
+                    selectedIndex: selected,
                     onTabSelected: controller.changeTab,
                     barHeight: 40,
                     labelFontSize: 13,
                     iconLabelSpacing: 0,
-                    // 与首页顶部 Tab、底部导航栏保持同一设计语言：
-                    // 选中标签用品牌主色、未选中半透明白；选中指示条用中性灰
-                    // 玻璃胶囊（与底部导航栏 showIndicator 同款）。
                     selectedLabelColor: AppColors.primary,
                     unselectedLabelColor: Colors.white.withValues(alpha: 0.85),
                     textStyle: const TextStyle(
@@ -94,7 +96,6 @@ class TheaterPage extends GetView<TheaterController> {
                       color: Colors.white,
                     ),
                     indicatorColor: Colors.black.withValues(alpha: 0.15),
-                    // 液态玻璃质感：与底部导航栏同款参数
                     settings: const LiquidGlassSettings(
                       glassColor: Color.fromRGBO(255, 255, 255, 0.08),
                       thickness: 30,
@@ -108,8 +109,8 @@ class TheaterPage extends GetView<TheaterController> {
                       specularSharpness: GlassSpecularSharpness.medium,
                     ),
                   ),
-                ),
-              ),
+                );
+              }),
             ),
           ),
           // 右上角：Grid/列表视图切换按钮
