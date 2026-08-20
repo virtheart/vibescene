@@ -173,7 +173,7 @@ class ProfileInfoTab extends StatelessWidget {
   }
 }
 
-/// 收藏 Tab：收藏文件夹列表
+/// 收藏 Tab：收藏文件夹列表（两列宫格）
 class FoldersTab extends GetView<ProfileController> {
   const FoldersTab({super.key});
 
@@ -192,8 +192,14 @@ class FoldersTab extends GetView<ProfileController> {
           ),
         );
       }
-      return ListView.builder(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      return GridView.builder(
+        padding: const EdgeInsets.fromLTRB(14, 8, 14, 24),
+        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: 2,
+          mainAxisSpacing: 12,
+          crossAxisSpacing: 12,
+          childAspectRatio: 1.0,
+        ),
         itemCount: c.folders.length,
         itemBuilder: (context, index) {
           final folder = c.folders[index];
@@ -204,7 +210,7 @@ class FoldersTab extends GetView<ProfileController> {
   }
 }
 
-/// 单个收藏夹卡片
+/// 单个收藏夹卡片（宫格布局）
 class _FolderCard extends StatelessWidget {
   const _FolderCard({required this.folder, required this.onTap});
   final FavoriteFolder folder;
@@ -215,58 +221,70 @@ class _FolderCard extends StatelessWidget {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
-      child: Container(
-        margin: const EdgeInsets.symmetric(vertical: 6),
-        padding: const EdgeInsets.all(10),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: Colors.black.withValues(alpha: 0.06)),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.05),
-              blurRadius: 12,
-              offset: const Offset(0, 4),
-            ),
-          ],
-        ),
-        child: Row(
-          children: [
-            // 封面缩略图
-            ClipRRect(
-              borderRadius: BorderRadius.circular(12),
-              child: SizedBox(
-                width: 64,
-                height: 48,
-                child: folder.cover.isEmpty
-                    ? Container(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // 封面区域
+          Expanded(
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(14),
+              child: Container(
+                width: double.infinity,
+                color: AppColors.primary.withValues(alpha: 0.1),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (folder.cover.isEmpty)
+                      Container(
                         decoration: BoxDecoration(
                           gradient: AppColors.brandGradient,
                         ),
                         child: const Center(
-                          child: Icon(Icons.folder_rounded, color: Colors.white70, size: 26),
+                          child: Icon(Icons.folder_rounded, color: Colors.white70, size: 40),
                         ),
                       )
-                    : Image.network(folder.cover, fit: BoxFit.cover),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                folder.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w600,
-                  color: Colors.black87,
-                  decoration: TextDecoration.none,
+                    else
+                      Image.network(folder.cover, fit: BoxFit.cover),
+                    Container(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            Colors.transparent,
+                            Colors.black.withValues(alpha: 0.35),
+                          ],
+                        ),
+                      ),
+                    ),
+                    // 底部右下角图标
+                    const Positioned(
+                      right: 8,
+                      bottom: 8,
+                      child: Icon(
+                        Icons.folder_open,
+                        color: Colors.white70,
+                        size: 22,
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
-            const Icon(Icons.chevron_right, color: Colors.black26),
-          ],
-        ),
+          ),
+          const SizedBox(height: 6),
+          // 文件夹名
+          Text(
+            folder.name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 12,
+              color: Colors.black87,
+              decoration: TextDecoration.none,
+            ),
+          ),
+        ],
       ),
     );
   }

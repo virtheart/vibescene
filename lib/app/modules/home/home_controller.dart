@@ -29,6 +29,9 @@ class HomeController extends GetxController {
   /// 顶部 Tab 索引（默认第一个：抖音）
   final RxInt tabIndex = 0.obs;
 
+  /// 是否显示 Grid视图（true = Grid，false = 视频流）
+  final RxBool showGridView = false.obs;
+
   /// 渲染用的 Tab 集合（初值为全部预设，避免 Tab 栏为空；随后按分类接口收敛）
   final Rx<List<Map<String, dynamic>>> tabs = Rx<List<Map<String, dynamic>>>(
     predefinedTabs.map((t) => {'label': t.label, 'typeId': t.typeId}).toList(),
@@ -79,6 +82,11 @@ class HomeController extends GetxController {
     if (index < tabs.value.length) {
       await loadVideos(tabs.value[index]['typeId'] as int);
     }
+  }
+
+  /// 切换 Grid/列表视图
+  void toggleViewMode() {
+    showGridView.value = !showGridView.value;
   }
 
   /// 加载指定分类的随机视频（已缓存则直接用）

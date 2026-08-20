@@ -18,6 +18,12 @@ import '../routes/app_routes.dart';
 /// 长按水平分区：左 30% / 中 40% / 右 30%（中 = 设置，左右 = 倍速快进）
 enum _HoldZone { left, middle, right }
 
+/// 单击/双击水平分区：左 30% / 中 40% / 右 30%（中 = 暂停/播放，左右 = 双击快进/快退）
+enum _TapZone { left, middle, right }
+
+/// 双击快进/快退方向
+enum _SeekDirection { backward, forward }
+
 /// 长按倍速快进手势状态机
 enum _BoostPhase {
   none, // 未加速
@@ -34,7 +40,9 @@ enum _BoostPhase {
 /// - 页面激活状态（[active]）：false 时暂停（非当前页 / 页面失焦），
 ///   恢复 true 时继续播放；播完的视频回看时从头重播
 /// - 手势交互（视频区域内，与外层 PageView 翻页在手势竞技场中协同）：
-///   - 单击：暂停 / 继续播放（Tap 与翻页 Drag 竞技场自动裁决）
+///   - 单击（仅中间 40%）：暂停 / 继续播放
+///   - 双击左边 30%：倒退 10 秒
+///   - 双击右边 30%：快进 10 秒
 ///   - 长按 0.5 秒：左/右 30% → 2.0 倍速快进（上滑锁定 / 下滑解锁），
 ///     中间 40% → 弹出播放设置抽屉（[onLongPressSettings]）。
 ///     长按胜出后同一手指的拖动被竞技场拒绝 → 倍速锁定滑动不带动翻页
@@ -173,6 +181,10 @@ class _AppVideoPlayerState extends State<AppVideoPlayer> {
 
   /// 当前是否处于暂停态：暂停时中央持久显示"播放"图标提示可继续播放
   bool _showPaused = false;
+
+  // ── 双击快进/快退状态 ──
+  /// 双击快进/快退的方向和视觉反馈状态
+  _SeekDirection? _seekDirection;
 
   @override
   void initState() {
@@ -423,10 +435,46 @@ class _AppVideoPlayerState extends State<AppVideoPlayer> {
     }
   }
 
-  /// 单击：切换暂停/播放 + 通知根层隐藏 UI（UI 不再用 opaque 拦截层处理）
-  void _handleTap() {
-    _togglePlayPause();
-    widget.onTap?.call();
+  /// 单击：仅中间区域切换暂停/播放 + 通知根层隐藏 UI
+  /// 左右区域的单击不执行任何操作（由双击处理快进/快退）
+  void _handleTap(TapDownDetails details) {
+    final zone = _zoneOfTap(details.globalPosition);
+    if (zone == _TapZone.middle) {
+      _togglePlayPause();
+      widget.onTap?.call();
+    }
+  }
+
+  /// 双击：左边倒退10秒，右边快进10秒
+  void _handleDoubleTap(TapDownDetails details) {
+    final controller = _controller;
+    if (controller == null || !controller.value.isInitialized) return;
+
+    final zone = _zoneOfTap(details.globalPosition);
+    final position = controller.value.position;
+    final duration = controller.value.duration;
+
+    if (zone == _TapZone.left) {
+      // 左边双击：倒退10秒
+      final newPosition = position - const Duration(seconds: 10);
+      controller.seekTo(newPosition < Duration.zero ? Duration.zero : newPosition);
+      _showSeekFeedback(_SeekDirection.backward);
+      HapticFeedback.lightImpact();
+    } else if (zone == _TapZone.right) {
+      // 右边双击：快进10秒
+      final newPosition = position + const Duration(seconds: 10);
+      controller.seekTo(newPosition > duration ? duration : newPosition);
+      _showSeekFeedback(_SeekDirection.forward);
+      HapticFeedback.lightImpact();
+    }
+  }
+
+  /// 显示快进/快退视觉反馈
+  void _showSeekFeedback(_SeekDirection direction) {
+    setState(() => _seekDirection = direction);
+    Future.delayed(const Duration(milliseconds: 600), () {
+      if (mounted) setState(() => _seekDirection = null);
+    });
   }
 
   /// 按下点所在水平分区（左 30% / 中 40% / 右 30%）
@@ -440,6 +488,19 @@ class _AppVideoPlayerState extends State<AppVideoPlayer> {
     if (ratio < 0.3) return _HoldZone.left;
     if (ratio > 0.7) return _HoldZone.right;
     return _HoldZone.middle;
+  }
+
+  /// 单击/双击按下点所在水平分区（左 30% / 中 40% / 右 30%）
+  _TapZone _zoneOfTap(Offset globalPos) {
+    final box = context.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize || box.size.width <= 0) {
+      return _TapZone.middle;
+    }
+    final local = box.globalToLocal(globalPos);
+    final ratio = local.dx / box.size.width;
+    if (ratio < 0.3) return _TapZone.left;
+    if (ratio > 0.7) return _TapZone.right;
+    return _TapZone.middle;
   }
 
   /// 长按左右侧：2.0 倍速加速；已锁定则进入"下滑解锁"模式
@@ -587,11 +648,12 @@ class _AppVideoPlayerState extends State<AppVideoPlayer> {
     return Stack(
       fit: StackFit.expand,
       children: [
-        // 单击 / 长按检测层（参与竞技场：单指垂直拖 → 外层 PageView
+        // 单击 / 双击 / 长按检测层（参与竞技场：单指垂直拖 → 外层 PageView
         // 翻页获胜；不注册任何 Scale 手势，避免抢走翻页拖动）
         GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTap: _handleTap,
+          onTapDown: _handleTap,
+          onDoubleTapDown: _handleDoubleTap,
           onLongPressStart: _onLongPressStart,
           onLongPressMoveUpdate: _onLongPressMoveUpdate,
           onLongPressEnd: _onLongPressEnd,
@@ -616,6 +678,18 @@ class _AppVideoPlayerState extends State<AppVideoPlayer> {
             bottom: 220,
             child: IgnorePointer(
               child: Center(child: _BoostOverlay(phase: _boostPhase)),
+            ),
+          ),
+        // 双击快进/快退：左右两侧的视觉反馈
+        if (_seekDirection != null)
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 220,
+            child: IgnorePointer(
+              child: Center(
+                child: _SeekOverlay(direction: _seekDirection!),
+              ),
             ),
           ),
       ],
@@ -943,6 +1017,54 @@ class _BoostOverlay extends StatelessWidget {
               ],
               Text(
                 text,
+                style: const TextStyle(
+                  fontSize: 13,
+                  color: Colors.white,
+                  decoration: TextDecoration.none,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 双击快进/快退底部提示：显示快进/快退10秒的视觉反馈
+class _SeekOverlay extends StatelessWidget {
+  const _SeekOverlay({required this.direction});
+
+  final _SeekDirection direction;
+
+  @override
+  Widget build(BuildContext context) {
+    final isForward = direction == _SeekDirection.forward;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(22),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 9),
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.12),
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(
+              color: Colors.white.withValues(alpha: 0.2),
+              width: 0.5,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                isForward ? Icons.fast_forward_rounded : Icons.fast_rewind_rounded,
+                color: Colors.white,
+                size: 16,
+              ),
+              const SizedBox(width: 6),
+              Text(
+                isForward ? '快进 10 秒' : '快退 10 秒',
                 style: const TextStyle(
                   fontSize: 13,
                   color: Colors.white,
