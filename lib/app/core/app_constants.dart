@@ -52,7 +52,7 @@ abstract final class AppConstants {
   // ── 后端 API 配置 ─────────────────────────────────────────
 
   /// 后端服务地址（api.md：docker 宿主 IP + 映射端口 8100）
-  static const String apiBaseUrl = 'http://192.168.1.25:8100';
+  static const String apiBaseUrl = 'http://192.168.1.12:8100';
 
   /// shared_preferences 中保存登录 token 的 key
   static const String authTokenKey = 'auth_token';

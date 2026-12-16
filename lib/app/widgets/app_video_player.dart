@@ -273,7 +273,7 @@ class _AppVideoPlayerState extends State<AppVideoPlayer> {
     try {
       // 初始化超时兜底：资源缺失 / 无原生播放器（如测试环境）时降级为占位
       // 大文件/网络延迟可能需要更长时间，给 30 秒超时
-      await controller.initialize().timeout(const Duration(seconds: 30));
+      await controller.initialize().timeout(const Duration(seconds: 60));
       // 竞态守卫：等待期间已切页 / 组件已卸载 → 丢弃本次结果
       if (seq != _initSeq || !mounted) {
         await controller.dispose();
